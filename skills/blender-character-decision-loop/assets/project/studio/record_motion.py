@@ -86,7 +86,7 @@ def inspect_hands(cam):
             pairs.append((source, copy, side, basis, i))
     cam.location = (0, size * 66, 2.)
     cam.data.ortho_scale = size * 477
-    views = (1, 22, 35, 42, 51, 84, 116, 151, 192) if args.preview else range(1, 193)
+    views = (1, 22, 35, 42, 51, 84, 86, 116, 121, 130, 151, 192) if args.preview else range(1, 193)
     for f in views:
         scene.frame_set(f)
         deps = bpy.context.evaluated_depsgraph_get()

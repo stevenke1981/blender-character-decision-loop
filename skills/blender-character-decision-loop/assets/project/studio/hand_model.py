@@ -34,7 +34,7 @@ def enabled(p):
     return mode == 'anatomical' or (mode == 'auto' and LOCAL.is_file())
 
 
-SURFACE = 'continuous-2'
+SURFACE = 'continuous-3'
 CAP = range(223, 236)
 
 
@@ -57,7 +57,7 @@ def round_web(raw, shape):
         weights[i] = {'Hand':1-flex, 'Thumb.1':flex}
 
 
-def sculpt_palm(raw, shape):
+def sculpt_palm(raw, shape, thenar=True):
     # Volar rows run from the little finger to the thumb. Keep the finger
     # webs and the first web fixed. Blend the two pads across a shallow bowl.
     points = raw[0]
@@ -76,6 +76,16 @@ def sculpt_palm(raw, shape):
     for row, values in rows.items():
         for j, z in enumerate(values):
             points[row+j].z = -z * depth
+    if thenar:
+        # Low, rounded thenar pad with a diagonal axis toward the base of the thumb.
+        # Leave the centre of the palm, wrist, and first web intact.
+        from math import exp
+        for row in (64, 96, 127):
+            for v in points[row+7:row+14]:
+                x = v.x / shape.get('breadth', 1.)
+                centre = 20.5 + .22*(v.y-28)
+                pad = exp(-((x-centre)/14.5)**2 - ((v.y-28)/21.)**2)
+                v.z -= 1.26*depth*pad
 
 
 def extend_arm(raw, rings, origin, basis):
@@ -180,11 +190,11 @@ def describe(ob):
         raise ValueError('Unexpected mirrored hand')
     raw = module().generate(**meta['shape'])
     if 'surface' in meta:
-        if meta['surface'] not in ('continuous-1', SURFACE) or fingerprint(ob.data) != meta['rest'] or not ob.matrix_world.is_identity:
+        if meta['surface'] not in ('continuous-1', 'continuous-2', SURFACE) or fingerprint(ob.data) != meta['rest'] or not ob.matrix_world.is_identity:
             raise ValueError('Changed arm or hand geometry. Rebuild or remap before binding.')
         round_web(raw, meta['shape'])
-        if meta['surface'] == SURFACE:
-            sculpt_palm(raw, meta['shape'])
+        if meta['surface'] != 'continuous-1':
+            sculpt_palm(raw, meta['shape'], meta['surface'] == SURFACE)
     elif len(ob.data.vertices) != len(raw[0]) or any(
             (ob.matrix_world @ v.co - (origin + basis @ ref)).length > 1.e-6
             for v, ref in zip(ob.data.vertices, raw[0])):
@@ -270,7 +280,7 @@ class HandCheck:
         import bpy
         self.joined = 'surface' in json.loads(hand['hand_setup'])
         self.stats['shared_wrist'] = self.joined
-        if json.loads(hand['hand_setup']).get('surface') == SURFACE:
+        if json.loads(hand['hand_setup']).get('surface') in ('continuous-2', SURFACE):
             nodes = hand.data.materials[0].node_tree.nodes
             shader = next(node for node in nodes if node.type == 'BSDF_PRINCIPLED')
             link = next(iter(shader.inputs['Base Color'].links), None)

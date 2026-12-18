@@ -1,5 +1,6 @@
 """Reopen the rig, sample the skinned objects and evaluate contact and motion on every frame."""
 import json
+import math
 import hashlib
 import sys
 from pathlib import Path
@@ -53,10 +54,38 @@ def sample(o, dg):
     return [tuple(obj.matrix_world @ vs[i].co) for i in range(0, len(vs), max(1, len(vs)//12))]
 
 
+# The preview orbits the hand. Measure the rig itself, independently of that camera.
+wrists = {side: dict(wrist_step_deg=0., roll_deg=0., bend_deg=0., forearm_step_deg=0.)
+          for side in hand_model.SIDES}
+previous = {}
+
+
+def angle(q):
+    return math.degrees(2*math.acos(min(1., abs(q.normalized().w))))
+
+
+def sample_wrist(side):
+    hand, arm = bones['hand'+side], bones['forearm'+side]
+    # Pose relative to the forearm, expressed in the hand's rest frame (+Y along the bone).
+    local = (hand.bone.matrix_local.inverted() @ arm.bone.matrix_local @
+             arm.matrix.inverted() @ hand.matrix).to_quaternion()
+    fore = arm.matrix.to_quaternion()
+    prev, prev_fore = previous.get(side, (local, fore))
+    previous[side] = (local, fore)
+    swing, twist = local.to_swing_twist('Y')
+    stats = wrists[side]
+    stats['roll_deg'] = max(stats['roll_deg'], abs(math.degrees(twist)))
+    stats['bend_deg'] = max(stats['bend_deg'], angle(swing))
+    stats['wrist_step_deg'] = max(stats['wrist_step_deg'], angle(prev.rotation_difference(local)))
+    stats['forearm_step_deg'] = max(stats['forearm_step_deg'], angle(prev_fore.rotation_difference(fore)))
+
+
 track, mats, slip, lowest, highest = [], [], 0, 1e6, -1e6
 for f in range(1, 193):
     sc.frame_set(f)
     dg = bpy.context.evaluated_depsgraph_get()
+    for side in wrists:
+        sample_wrist(side)
     for check in checks:
         check.sample(f, dg)
     mats.append([tuple(bones[n].head) for n in ('hand.R', 'pelvis', 'shin.L', 'shin.R')] + [tuple(bones['head'].tail)])
@@ -91,6 +120,10 @@ metrics = dict(file=src.name, sha256=digest.hexdigest(), bones=len(bones), meshe
 passed = (slip < .001 and abs(lowest)<.006 and abs(highest)<.006 and metrics['loop_error_mm'] < 1 and
           metrics['wrist_rise_m'] > .15 and metrics['pelvis_drop_m'] > .035 and metrics['nod_m'] > .02 and
           metrics['mesh_travel_m'] > .12 and metrics['peak_step_m'] < .12)
+metrics['wrists'] = wrists
+# Limits for this 24 fps wave test, not anatomical limits on other actions.
+passed = passed and all(w['roll_deg'] < 8 and w['bend_deg'] < 12 and
+                        w['wrist_step_deg'] < 3 and w['forearm_step_deg'] < 15 for w in wrists.values())
 metrics['hands'] = {c.tag: c.stats for c in checks}
 metrics['allow_hidden_nails'] = allow_hidden
 passed = passed and all(c.passed(allow_hidden) for c in checks)
@@ -98,4 +131,4 @@ metrics['status'] = 'PASS' if passed else 'FAIL'
 print(metrics, flush=True)
 (dest/'motion-check.json').write_text(json.dumps(metrics,indent=2), encoding='utf8')
 if not passed:
-    raise ValueError('Inspect hand diagnostics, contact, movement and loop closure before recording.')
+    raise ValueError('Inspect wrist rotations, hand diagnostics, contact, movement and loop closure before recording.')

@@ -77,6 +77,10 @@ with tempfile.TemporaryDirectory() as td:
     report = take / 'motion-check.json'
     data = json.loads(report.read_text())
     assert data['status'] == 'PASS' and data['frames'] == 192 and data['bones'] == (58 if data['hands'] else 20)
+    assert set(data['wrists']) == {'.L','.R'}
+    for w in data['wrists'].values():
+        assert w['wrist_step_deg'] < 3 and w['roll_deg'] < 8 and w['forearm_step_deg'] < 15
+    assert 2 < data['wrists']['.R']['bend_deg'] < 12
     if '--default-hands' in sys.argv:
         assert data['bones'] == 58
         assert all(h['visible_nail_materials'] for h in data['hands'].values())
@@ -87,7 +91,7 @@ with tempfile.TemporaryDirectory() as td:
             assert hand['max_wrist_gap_mm'] < .1 and len(hand['peak_travel_mm']) == 5
             assert list(hand['nail_faces'].values()) == [[6,2]]*5
         blender(rig, 'record_motion.py', '--hands', '--preview')
-        assert len(list((take / 'hands-preview').glob('*.png'))) == 9
+        assert len(list((take / 'hands-preview').glob('*.png'))) == 12
         if '--default-hands' in sys.argv:
             check_default_nails(take / 'hands-preview/0001.png')
             check_default_nails(take / 'hands-preview/0192.png')

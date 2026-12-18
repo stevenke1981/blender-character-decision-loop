@@ -7,7 +7,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hand_model
 
@@ -201,6 +201,28 @@ def rotation(axis, deg):
     return Quaternion(axis, math.radians(deg))
 
 
+def palm_frame(up, normal):
+    # A fixed palm-facing reference resolves the free axial rotation of a direction vector.
+    up = up.normalized()
+    side = up.cross(normal)
+    if side.length < 1e-5:
+        raise ValueError('Degenerate palm direction. Check elbow and wrist landmarks.')
+    side.normalize()
+    return Matrix((side, up, side.cross(up))).transposed().to_quaternion()
+
+
+# Solve one relaxed raised pose. Swing it as a unit instead of aiming the wrist
+# and forearm separately through nearly antiparallel directions on every frame.
+fore = data.bones['forearm.R']
+palm = data.bones['hand.R']
+palm_normal = (-hand_frames['.R'].col[2].normalized() if '.R' in hand_frames else
+          Vector((0,-1,0)).cross(palm.tail_local-palm.head_local).normalized())
+rest = palm_frame(fore.tail_local-fore.head_local, palm_normal)
+raised = palm_frame(Vector((-.25,-.32,1)), Vector((0,-1,0)))
+shoulder_goal = aim('upper_arm.R', (-.93,-.33,-.10))
+elbow_goal = shoulder_goal.inverted() @ raised @ rest.inverted()
+
+
 def pose(t):
     wave = pulse(t, 2.4, 3.36, 4.92, 5.94)
     hello = pulse(t, 1.1, 1.66, 1.8, 2.32)
@@ -216,9 +238,11 @@ def pose(t):
     for tag, sign in [('.L', 1), ('.R', -1)]:
         a = wave if tag == '.R' else 0
         rot['clavicle'+tag] = rot['chest']
-        rot['upper_arm'+tag] = rot['chest'] @ aim('upper_arm'+tag, (sign*.93, -.33, -.10), a)
-        rot['forearm'+tag] = rot['chest'] @ aim('forearm'+tag, (-.34 + .32*swing, -.42, .99), a)
-        rot['hand'+tag] = rot['chest'] @ aim('hand'+tag, (-.29 + .61*swing, -.17, 1), a)
+        upper = Quaternion().slerp(shoulder_goal, a)
+        lift = upper @ Quaternion().slerp(elbow_goal, a)
+        rot['upper_arm'+tag] = rot['chest'] @ upper
+        rot['forearm'+tag] = rot['chest'] @ rotation((0,1,0), 16*swing*a) @ lift
+        rot['hand'+tag] = rot['forearm'+tag] @ rotation(palm_normal, -3.5*swing*a)
         # Solve the two segments from the rest knee plane. Keep both sole transforms fixed.
         thigh, shin = 'thigh'+tag, 'shin'+tag
         start = data.bones[thigh].head_local.copy()
