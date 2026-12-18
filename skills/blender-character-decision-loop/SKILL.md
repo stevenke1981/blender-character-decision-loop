@@ -1,14 +1,13 @@
 ---
 name: blender-character-decision-loop
 description: >
-  Build a stylized character in Blender, head or clothed full body, and correct it in measured rounds: Nano Banana 3 draws
-  the reference views, Omni Flash 1.2 makes a 360-degree orbit, frames become eight views and measurements, the lights are
-  solved from the references, enlarged side-by-side close-ups show what is off, and Gemini Decision 2 scores every part.
+  Build a stylized Blender character. For full bodies, show one Nano Banana 3 full-body design and wait for the user's
+  approval before generating more views or an Omni Flash 1.2 orbit. Use eight views, lighting fits, enlarged comparisons
+  and Gemini Decision 2 scores to refine the model.
   Use when the user wants a Blender head, bust or full-body character from generated references, an orbit video turned into
   a model, or a score-and-fix loop with Gemini Decision 2. 中文: Blender 頭部建模, 全身建模, 八視圖, 45 度參考圖, 360 環繞影片,
   抽幀建模, 五官放大對照, 打燈對照, Decision 2 評分修正. Do NOT use for real people's likenesses, props, rigging or animation,
   existing orthographic sheets without Gemini (ortho-reference-blockout), sculpting advice, or one-click image-to-3D.
-compatibility: Blender 5.x with Cycles, Node 22.15+, Python 3.10+, bash, ffmpeg, a Gemini API key. Reference and judging calls are billed.
 ---
 
 # Blender 角色建模：參考圖、環繞影片、打燈對照、Decision 2 修正迴圈
@@ -19,8 +18,9 @@ compatibility: Blender 5.x with Cycles, Node 22.15+, Python 3.10+, bash, ffmpeg,
 
 ## 開始前
 
-- **範圍**：全身要裝上做好的頭，所以先做完頭部再做全身。只要頭就停在頭部。
-- **費用**：頭部 6 張圖加一支 10 秒影片約 US$1；全身是 4 張 2K 圖加一支影片。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。使用者沒有明確要求產生素材時，先說明費用並取得同意。
+- **順序**：全身任務從第 0 階段開始。先讓使用者確認一張全身圖，再完成頭部建模與修正，最後組裝全身。只做頭部時，在 `studio/character.json` 設 `"head_only": true`，直接做 A、C、D、E，不產生全身圖。
+- **工具**：Blender 5.x 與 Cycles、Node 22.15+、Python 3.10+、bash、FFmpeg、Gemini API 金鑰。圖片用 Nano Banana 3，影片用 Omni Flash 1.2，評分用 Gemini Decision 2。
+- **費用**：頭部 6 張圖加一支 10 秒影片約 US$1。全身先生成 1 張 2K 正面圖，確認後另補 3 張與一支影片，改稿另計。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。付費與資料傳送依使用者授權範圍執行，缺少授權時先說明並取得同意。
 - **資料**：參考圖與算圖會送到 Google。只做虛構角色；使用者拿真人照片來時，改成做虛構角色。
 - **金鑰**：只從環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 讀取，不要印出或寫進檔案。
 
@@ -34,9 +34,16 @@ python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg
 
 **一套工具、兩個主體。** 不設定時做頭部，檔案在 `studio/`；加上 `SUBJECT=body` 就做全身，檔案在 `studio/body/`。範本參數是另一個角色的完成品，換角色要重新描點。
 
+## 0. 全身角色定稿（先出一張，等使用者確認）
+
+1. 依使用者指定的角色版本、服裝、髮型、配件與畫風，編輯 `body/character.json` 的 `base`、`look`、`views.front`。移除範例角色特徵。單人正面、平視、A 字站姿，頭頂到鞋底完整，手臂與軀幹分開，純淡藍背景。若有獲准傳送的設計參考，可在 `design_identity` 填相對於 `studio/` 的圖片路徑陣列。`identity` 留給後續頭部參考。
+2. 只執行 `node refs.js preview`。檢視並在回覆中直接展示 `design/<ID>.png`，附檔案連結，請使用者確認外觀或指出要改的地方。**在此結束本輪，等待回覆。** 等待期間不生成其他角度、頭部圖或影片，不建模、不評分。付費授權與選定服裝都不代表已確認圖稿。
+3. 使用者要求改稿時，更新描述後執行一次 `node refs.js revise`，展示新圖，再次等待。舊圖保留。恢復工作先用 `node refs.js preview` 查看目前版本，已有圖時不重新計費。
+4. 使用者明確確認目前展示的圖後，才由代理執行 `node refs.js approve <ID>`，ID 是該圖檔名去掉副檔名的完整值。核對 `design/current.json`。若已核准，從尚未完成的步驟接續。若使用者只要定稿圖，交付後停在這裡。
+
 ## A. 頭部
 
-1. **參考圖**：編輯 `character.json` 的 `base`，背景保持純淡藍色（去背靠它）。執行 `node refs.js`，逐張看圖；長相不一致只重做那張：`node refs.js right`。再跑 `$PY align.py`。
+1. **參考圖**：取消 `SUBJECT`，依定稿編輯 `character.json` 的 `base`、各視角及影片描述，背景保持純淡藍色。執行 `node refs.js`，全身任務會把核准圖附給頭部正面生成，再以正面鎖定其餘角度。逐張檢查臉、髮型與配件，只重做不一致的角度，例如 `node refs.js right`。再跑 `$PY align.py`。
 2. **影片**：`node video.js`，抽幾幀看（`$PY frames.py video/orbit.mp4 .work/f 0 40 80 120 160 200 239`），確認轉滿一圈、方向固定、臉沒有變形。
 3. **量測與 8 視圖**：`$PY measure.py && $PY stills.py`。`stills.py` 印出側面圖的真實角度，並從影片截出左右 45°（`left45`、`right45`）；加上前、後、左、右、上、下共 8 張。**生成的「90° 側面」通常不準**，比對一律用算出的角度。
 4. **第一版**：讀 [references/new-head.md](references/new-head.md) 照清單描點，再跑 `bash round.sh 01 --no-judge`。
@@ -49,11 +56,13 @@ python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg
 
 ## B. 全身
 
-照 [references/new-body.md](references/new-body.md) 做，順序是：
+頭部修正完成並儲存 `head.blend` 後，照 [references/new-body.md](references/new-body.md) 做。依定稿調整其餘視角與影片描述。程式會將核准圖複製到 `body/refs/front.png`。頭部與全身皆用 `node refs.js` 補缺圖。指定角度會重畫該張並計費，全身正面則固定沿用定稿。
 
 ```bash
 export SUBJECT=body
-node refs.js && $PY align.py && node video.js   # 以頭部參考圖鎖定長相，A 字站姿
+node refs.js                                    # 首次補左、右、背面，檢查四張與定稿一致
+$PY align.py                                    # 對齊工作副本，保留定稿原圖
+node video.js                                   # 確認旋轉一圈、方向固定、姿勢不變
 $PY measure_body.py                             # 求影片鏡頭的俯角與透視，用剪影切出立體外殼
 $PY stills.py                                   # 8 視圖：前後左右與四個 45°，並檢查姿勢是否一致
 $PY sections.py                                 # 讀出軀幹、腿、鞋的截面
