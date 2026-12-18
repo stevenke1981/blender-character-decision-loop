@@ -1,0 +1,49 @@
+{
+ "px": 2048,
+ "metres_per_px": 0.001,
+ "top": 120,
+ "floor": 1920,
+ "crop": [
+  400,
+  90,
+  1648,
+  1960
+ ],
+ "orbit": [],
+ "detail_only": [
+  "front",
+  "back"
+ ],
+ "tone_rows": 560,
+ "tones": {
+  "skin": {
+   "sample": "#D9A07C",
+   "colours": [
+    "skin",
+    "skin_shade",
+    "nail"
+   ]
+  },
+  "shirt": {
+   "sample": "#B8482F",
+   "colours": [
+    "shirt",
+    "shirt_shade"
+   ]
+  },
+  "trousers": {
+   "sample": "#7B6448",
+   "colours": [
+    "trousers",
+    "trousers_shade"
+   ]
+  },
+  "shoe": {
+   "sample": "#D8D4CC",
+   "colours": [
+    "shoe",
+    "shoe_shade"
+   ]
+  }
+ }
+}

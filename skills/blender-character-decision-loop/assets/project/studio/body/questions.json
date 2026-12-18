@@ -1,0 +1,25 @@
+{
+ "whole": {
+  "outline": "the overall outline, pose and body proportions",
+  "head": "the head, face and hair, including their size and position on the neck",
+  "shirt": "the T-shirt (fit, sleeves, neckline, hem, folds)",
+  "arms": "the arms and elbows",
+  "hands": "the hands and fingers",
+  "trousers": "the trousers (fit, crotch, knees, hems, folds)",
+  "shoes": "the shoes",
+  "colour": "the colours and soft shading"
+ },
+ "behind": ["outline", "head", "shirt", "arms", "hands", "trousers", "shoes", "colour"],
+ "fixes": {
+  "pose_fix": ["What change would bring the pose on the right closest to the left?", {"ok": "No change needed", "arms_out": "Hold the arms further from the body", "arms_in": "Hold the arms closer to the body", "elbows": "Bend the elbows more", "straight": "Straighten the elbows"}],
+  "cloth_fix": ["What change would bring the clothes on the right closest to the left?", {"ok": "No change needed", "folds": "Add soft folds and creases", "smoother": "Make the surface smoother", "looser": "Make the clothes looser", "tighter": "Make the clothes tighter", "seams": "Make the seams and hems clearer"}]
+ },
+ "details": {
+  "head": {"size": "the size and position of the head on the neck", "face": "the face", "hair": "the hair"},
+  "collar": {"neckline": "the neckline and its ribbed collar", "shoulders": "the slope of the shoulders", "neck": "how the neck comes out of the shirt"},
+  "shirt": {"fit": "the fit and outline of the shirt", "sleeves": "the sleeves and their hems", "folds": "the folds and the bottom hem", "colour": "the shirt colour and shading"},
+  "hand": {"pose": "the pose and size of the hand", "fingers": "the fingers (number, length, gaps)", "thumb": "the thumb", "nails": "the nails and skin colour"},
+  "trousers": {"fit": "the outline of hips and legs", "folds": "the folds at crotch, knees and ankles", "seams": "the seams and hems", "colour": "the trouser colour and shading"},
+  "shoes": {"outline": "the shoe outline", "sole": "the sole", "laces": "the laces and seams", "colour": "the shoe colour"}
+ }
+}

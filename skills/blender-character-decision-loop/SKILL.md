@@ -1,0 +1,153 @@
+---
+name: blender-character-decision-loop
+description: >
+  Build a stylized character in Blender, head or clothed full body, and correct it in measured rounds: Nano Banana 3 draws
+  the reference views, Omni Flash 1.2 makes a 360-degree orbit, frames become eight views and measurements, the lights are
+  solved from the references, enlarged side-by-side close-ups show what is off, and Gemini Decision 2 scores every part.
+  Use when the user wants a Blender head, bust or full-body character from generated references, an orbit video turned into
+  a model, or a score-and-fix loop with Gemini Decision 2. 中文: Blender 頭部建模, 全身建模, 八視圖, 45 度參考圖, 360 環繞影片,
+  抽幀建模, 五官放大對照, 打燈對照, Decision 2 評分修正. Do NOT use for real people's likenesses, props, rigging or animation,
+  existing orthographic sheets without Gemini (ortho-reference-blockout), sculpting advice, or one-click image-to-3D.
+compatibility: Blender 5.x with Cycles, Node 22.15+, Python 3.10+, bash, ffmpeg, a Gemini API key. Reference and judging calls are billed.
+---
+
+# Blender 角色建模：參考圖、環繞影片、打燈對照、Decision 2 修正迴圈
+
+目標是做出各角度都像參考圖的 Blender 頭部或全身，並留下每一輪的分數與證據。程式負責量測、求燈光、算圖、評分；你負責看圖判斷差在哪裡，再改參數或建模程式。
+
+成品：`.blend`、`.glb`、`compare.mp4`（參考與模型同步旋轉）、`rounds/NN/`（並排圖、放大對照、參數、分數）。
+
+## 開始前
+
+- **範圍**：全身要裝上做好的頭，所以先做完頭部再做全身。只要頭就停在頭部。
+- **費用**：頭部 6 張圖加一支 10 秒影片約 US$1；全身是 4 張 2K 圖加一支影片。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。使用者沒有明確要求產生素材時，先說明費用並取得同意。
+- **資料**：參考圖與算圖會送到 Google。只做虛構角色；使用者拿真人照片來時，改成做虛構角色。
+- **金鑰**：只從環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 讀取，不要印出或寫進檔案。
+
+## 建立專案
+
+```bash
+python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg 路徑>]
+```
+
+結束碼 3 表示已建立但缺工具，依 `MISSING` 行補齊。以下指令都在 `<專案>/studio` 執行；`PY` 是 `.venv/Scripts/python.exe`（Windows）或 `.venv/bin/python`。
+
+**一套工具、兩個主體。** 不設定時做頭部，檔案在 `studio/`；加上 `SUBJECT=body` 就做全身，檔案在 `studio/body/`。範本參數是另一個角色的完成品，換角色要重新描點。
+
+## A. 頭部
+
+1. **參考圖**：編輯 `character.json` 的 `base`，背景保持純淡藍色（去背靠它）。執行 `node refs.js`，逐張看圖；長相不一致只重做那張：`node refs.js right`。再跑 `$PY align.py`。
+2. **影片**：`node video.js`，抽幾幀看（`$PY frames.py video/orbit.mp4 .work/f 0 40 80 120 160 200 239`），確認轉滿一圈、方向固定、臉沒有變形。
+3. **量測與 8 視圖**：`$PY measure.py && $PY stills.py`。`stills.py` 印出側面圖的真實角度，並從影片截出左右 45°（`left45`、`right45`）；加上前、後、左、右、上、下共 8 張。**生成的「90° 側面」通常不準**，比對一律用算出的角度。
+4. **第一版**：讀 [references/new-head.md](references/new-head.md) 照清單描點，再跑 `bash round.sh 01 --no-judge`。
+5. **校正影片角度**：第一版認得出角色後：
+   ```bash
+   bash run.sh .work/tt $(seq 0 5 355 | awk '{printf "t%03d=%d ",$1,$1}')
+   $PY fit_yaw.py .work/tt && $PY measure.py && $PY stills.py
+   ```
+6. **打燈**：做 C 節，然後進入 D 節的修正迴圈。
+
+## B. 全身
+
+照 [references/new-body.md](references/new-body.md) 做，順序是：
+
+```bash
+export SUBJECT=body
+node refs.js && $PY align.py && node video.js   # 以頭部參考圖鎖定長相，A 字站姿
+$PY measure_body.py                             # 求影片鏡頭的俯角與透視，用剪影切出立體外殼
+$PY stills.py                                   # 8 視圖：前後左右與四個 45°，並檢查姿勢是否一致
+$PY sections.py                                 # 讀出軀幹、腿、鞋的截面
+$PY fit_arm.py                                  # 依 8 個剪影擬合手臂與手的骨架
+bash round.sh 01 --no-judge
+$PY fit_tone.py .work/body-01/render            # 固定燈光，校正各材質顏色
+```
+
+`stills.py` 會印出靜態圖與影片同角度的剪影重合度。**低於 0.93 代表姿勢不同**：把該張寫進 `body/view.json` 的 `detail_only`，它只用於放大圖，整體改用影片截圖比。不要叫模型同時符合兩種姿勢。
+
+## C. 打燈後再對照
+
+下巴、頸部、鼻底的明暗大半是影子。燈不對時，對的造型看起來也是錯的。
+
+1. 先有能看的模型，再執行 `$PY fit_light.py`。它讓每盞候選燈單獨算圖，解出最接近參考的亮度，寫入 `lights.json`。
+2. 看它印出的誤差。45° 標示 `held out`，沒有參與求解；它的誤差應和其他視角相近，明顯較大就代表燈光只是湊出來的。
+3. 陰影由燈光投出。不要把下巴陰影畫在貼圖上（`neck_shadow.depth` 保持 0）。
+4. `round.sh` 會另外算一組**灰模**，放在放大圖最右欄。灰模上還在的差異是造型問題，改形狀；灰模上消失的是顏色問題，改 `color` 或 `paint`。
+
+燈光改過後，用新燈光重算上一輪模型再比分數。
+
+## D. 修正迴圈（頭部與全身相同）
+
+**先測評審**，換題目或換角色時重測：
+
+```bash
+$PY controls.py .work/02/pairs .work/ctl          # 全身的資料夾是 .work/body-02
+for k in same wrong; do node judge.js .work/ctl/$k .work/ctl/$k.json; done
+```
+
+`same` 是實際滿分（約 3.7，不是 4）。`wrong` 是拿錯角度。分數要明顯高於 `wrong` 才有意義。
+**全身整圖的總分沒有鑑別力**：範例中拿錯角度也有 2.81，完成品是 2.88。全身改看輪廓分數（1.47 對 2.96）、放大圖與 IoU。
+
+每輪：
+
+1. 讀 `judge.json` 與 `closeup/judge.json` 的 `parts`（最弱的在前），挑 2–4 項。
+2. **放大對照，不可省略。** 開啟 `rounds/NN/closeup/*.jpg`，每列由左到右是參考、模型、疊上參考輪廓（綠線）、灰模。頭部看眼、鼻、嘴、耳、下巴、頸、髮際線；全身看頭、領口、上衣、手、褲、鞋。
+   - 寫出具體差異與方向，例如「鼻孔應往外 7 px、外端較高」。只寫「不太像」不算完成。
+   - `shift` 是位移（px，右、下為正），`match` 是吻合度，`colour` 是色差。多個視角都超過 3 px（全身 8 px）才是位置錯；只有單一視角多半是參考圖彼此不一致。
+   - 45° 最容易露餡：看遠側眼睛露出多少、臉頰從哪裡開始往下巴收。正面和側面都對，45° 錯，問題在截面的方圓。
+   - `fixes` 的建議只當線索。
+3. 能量就不要猜：
+
+   | 要量什麼 | 工具 |
+   |---|---|
+   | 輪廓逐列寬度 | `rows.py <render> front 430 620` |
+   | 特徵座標 | `grid.py refs/right.png 240,100,800,460 .work/grid.png` |
+   | 同一點的顏色差 | `tones.py <render>` |
+   | 3/4 視角臉頰胖瘦 | `fit_cheek.py` |
+   | 頸部切口斜面 | `fit_cut.py` |
+   | 手臂位置 | `fit_arm.py` |
+   | 材質顏色 | `fit_tone.py <render>` |
+
+4. 改 `params.json`；參數表達不了的造型才改建模程式，並把新的量做成參數。
+5. 頭部可用 `bash trial.sh A=.work/a.json B=.work/b.json` 一次比較幾組互不相關的修改。
+6. 採用最好的一組，跑 `bash round.sh NN+1`，看過並排圖與放大圖再決定保留。
+
+**保留條件**：整體分數上升、平均 IoU 沒有下降超過 0.002，而且你看圖也認為更像。整體差距小於 0.05 視為平手，以看圖為準。退步就退回，並記下原因。
+
+**停止條件**：使用者指定的輪數已到；或連續兩輪整體進步都小於 0.05；或剩下的差異需要手工雕刻。
+
+分數卡住、退步或破圖時，讀 [references/lessons.md](references/lessons.md)。
+
+## E. 交付
+
+```bash
+bash run.sh .work/tt $(seq 0 10 350 | awk '{printf "t%03d=%d ",$1,$1}')     # 全身每個角度後面加 ,俯角,距離（compare.py --shots 會印出）
+$PY side_by_side.py .work/tt compare.mp4
+blender -b head.blend --python-exit-code 1 -P export_glb.py -- head.glb     # 匯出後會重新匯入檢查；全身換成 body/body.blend
+```
+
+確認 `params.json` 與最後採用的 `rounds/NN/params.json` 相同，再回報。GLB 不含燈光，在別的檢視器中下巴陰影會不同。
+
+## 回報格式
+
+```
+第 NN 輪：整體 2.43 → 2.48（同圖 3.65、拿錯角度 2.45），平均 IoU 0.972
+放大對照：下巴 2.11 → 2.34、鼻 1.89 → 2.21（同圖約 3.5）
+沒用而退回：上衣加深皺褶（2.87 → 2.40）
+仍不足：鞋帶、拇指
+```
+
+- 一定要附 `same` 與 `wrong` 的分數，只寫「2.48／4」會讓人誤會。
+- 題目、視角、燈光改過就註明前後輪不能直接比。
+- 不要把「認得出是同一角色」說成「完全相符」。
+
+## 例外處理
+
+| 狀況 | 處理 |
+|---|---|
+| 沒有金鑰或不想付費 | 已有素材時用 `--no-judge` 跑 IoU 與並排圖，說明沒有評審分數 |
+| 影片沒轉滿一圈或變形 | 重新產生一次；仍失敗就回報，不要硬量 |
+| 模型名稱回傳 404 | 名稱在 `media.js` 與 `src/google.js`，查官方文件後更新 |
+| `HTTP`、`QUOTA` 錯誤 | `judge.js` 已重試兩次；仍失敗就停下回報 |
+| 沒有 GPU | Cycles 自動改用 CPU，會很慢；調低 `render.py` 的取樣數 |
+| 髮色不是深棕、背景不是淡藍，或衣服是藍色 | 改 `measure.py` 的 `is_hair`、`mask_of`，藍色衣服會被當成背景 |
+| 裙子、長袍、長髮、盔甲 | 範本沒有這些部件，先說明要另外寫建模程式 |

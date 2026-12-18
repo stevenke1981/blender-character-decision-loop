@@ -1,0 +1,9 @@
+{
+  "name": "blender-character-decision-loop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent skill: model a stylized head or full body in Blender from generated references and correct it with Gemini Decision 2.",
+  "type": "module",
+  "scripts": { "test": "node --test && python test/test_template.py" },
+  "engines": { "node": ">=22.15.0" }
+}

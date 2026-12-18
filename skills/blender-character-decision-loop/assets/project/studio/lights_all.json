@@ -1,0 +1,207 @@
+{
+ "world": {
+  "color": [
+   1,
+   1,
+   1
+  ],
+  "energy": 1
+ },
+ "lights": [
+  {
+   "name": "Front",
+   "loc": [
+    0,
+    0.1,
+    0.4
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "FrontHigh",
+   "loc": [
+    0,
+    0.6,
+    0.2
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "High",
+   "loc": [
+    0,
+    0.9,
+    -0.3
+   ],
+   "size": 0.5,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "HighSoft",
+   "loc": [
+    0,
+    0.9,
+    -0.3
+   ],
+   "size": 1.2,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "Top",
+   "loc": [
+    0,
+    1.1,
+    -0.8
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "TopBack",
+   "loc": [
+    0,
+    0.8,
+    -1.7
+   ],
+   "size": 0.8,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "Left",
+   "loc": [
+    -0.8,
+    0.3,
+    -0.2
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "Right",
+   "loc": [
+    0.8,
+    0.3,
+    -0.2
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "LeftHigh",
+   "loc": [
+    -0.6,
+    0.8,
+    -0.1
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "RightHigh",
+   "loc": [
+    0.6,
+    0.8,
+    -0.1
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "RimLeft",
+   "loc": [
+    -1,
+    0.2,
+    -1.3
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "RimRight",
+   "loc": [
+    1,
+    0.2,
+    -1.3
+   ],
+   "size": 0.6,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "Low",
+   "loc": [
+    0,
+    -0.8,
+    -0.2
+   ],
+   "size": 0.8,
+   "energy": 1,
+   "color": [
+    1,
+    1,
+    1
+   ]
+  }
+ ]
+}

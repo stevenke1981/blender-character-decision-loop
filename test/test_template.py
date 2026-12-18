@@ -1,0 +1,26 @@
+"""Checks on the packaged project that need neither Blender nor an API key. Standard library only."""
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent; SKILL = ROOT / 'skills/blender-character-decision-loop'; STUDIO = SKILL / 'assets/project/studio'; bad = []
+def check(ok, what):
+    if not ok: bad.append(what)
+
+text = [p for p in ROOT.rglob('*') if p.is_file() and '.git' not in p.relative_to(ROOT).parts and p.suffix in {'.py', '.js', '.sh', '.md', '.json', '.txt'}]
+for p in text:
+    raw = p.read_bytes(); name = p.relative_to(ROOT).as_posix(); s = raw.decode('utf8')
+    if p.suffix == '.py': compile(s, name, 'exec')
+    if p.suffix == '.json': json.loads(s)
+    if p.suffix == '.sh': check(b'\r' not in raw, name + ': CRLF')
+    check(not re.search('AI' + r'za[0-9A-Za-z_-]{30}|C:[\\/]+Users[\\/]+\w+', s), name + ': key or personal path')
+skill = (SKILL / 'SKILL.md').read_text(encoding='utf8')
+check('name: ' + SKILL.name in skill, 'skill name differs from its folder'); check(len(skill.splitlines()) < 300, 'SKILL.md is too long')
+for link in re.findall(r'\]\((references/[^)#]+)', skill): check((SKILL / link).exists(), 'missing ' + link)
+for name in set(re.findall(r'\b([a-z_]+\.(?:py|js|sh))\b', skill)): check((STUDIO / name).exists() or (SKILL / 'scripts' / name).exists() or (STUDIO.parent / 'src' / name).exists(), 'SKILL.md names a missing file: ' + name)
+for subject in ('', 'body'):
+    p = json.loads((STUDIO / subject / 'params.json').read_text(encoding='utf8')); check(all(re.fullmatch('#[0-9A-Fa-f]{6}', c) for c in p['color'].values()), subject + ' colours')
+p = json.loads((STUDIO / 'body/params.json').read_text(encoding='utf8')); details = json.loads((STUDIO / 'body/questions.json').read_text(encoding='utf8'))['details']
+check(set(p['parts']) == set(details), 'close-up parts and questions differ')
+print('\n'.join(bad) or f'ok: {len(text)} files'); sys.exit(bool(bad))
