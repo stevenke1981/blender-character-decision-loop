@@ -63,7 +63,7 @@ def shade(s):
 def inspect_hands(cam):
     # Preserve handedness. Only rotate the evaluated 3D geometry into the two inspection views.
     from mathutils import Matrix
-    scene.display.shading.color_type = 'MATERIAL'
+    scene.display.shading.color_type = 'TEXTURE'
     scene.display.shading.cavity_type = 'BOTH'
     scene.display.shading.curvature_ridge_factor = 1.3
     for obj in list(scene.objects):
@@ -86,7 +86,7 @@ def inspect_hands(cam):
             pairs.append((source, copy, side, basis, i))
     cam.location = (0, size * 66, 2.)
     cam.data.ortho_scale = size * 477
-    views = (1, 22, 35, 42, 51, 84, 116, 192) if args.preview else range(1, 193)
+    views = (1, 22, 35, 42, 51, 84, 116, 151, 192) if args.preview else range(1, 193)
     for f in views:
         scene.frame_set(f)
         deps = bpy.context.evaluated_depsgraph_get()

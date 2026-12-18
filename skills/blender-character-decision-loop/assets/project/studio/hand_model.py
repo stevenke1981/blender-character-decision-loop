@@ -34,7 +34,7 @@ def enabled(p):
     return mode == 'anatomical' or (mode == 'auto' and LOCAL.is_file())
 
 
-SURFACE = 'continuous-1'
+SURFACE = 'continuous-2'
 CAP = range(223, 236)
 
 
@@ -55,6 +55,27 @@ def round_web(raw, shape):
         points[i].xyz = x*shape.get('breadth', 1.), y, z*shape.get('depth', 1.)
     for i, flex in ((142,.23), (640,.45), (648,.66), (656,.82)):
         weights[i] = {'Hand':1-flex, 'Thumb.1':flex}
+
+
+def sculpt_palm(raw, shape):
+    # Volar rows run from the little finger to the thumb. Keep the finger
+    # webs and the first web fixed. Blend the two pads across a shallow bowl.
+    points = raw[0]
+    depth = shape.get('depth', 1.)
+    for offset, width, thick in ((0, 29.1/28, 1.055), (32, 25.6/27.8, .96), (64, .982, 1.)):
+        for v in points[offset:offset+32]:
+            v.x *= width
+            v.z *= thick
+    rows = {
+        32:  (9.2,11.6,13.2,14.2,14.9,15.2,15.4,15.6,15.6,15.7,15.6,15.2,14.4,13.0,10.1),
+        64:  (9.7,12.9,15.0,16.2,16.6,16.8,16.9,17.1,17.5,18.0,18.4,18.5,18.0,16.5,13.1),
+        96:  (9.3,13.6,16.8,18.3,18.6,18.1,17.5,17.5,18.2,19.5,20.8,21.4,20.9,18.9,14.0),
+        127: (8.0,12.3,15.2,16.4,16.4,15.8,15.3,15.1,15.6,16.8,18.2,18.7,17.9,15.4,12.0),
+        159: (9.4,13.9,15.0,15.2,15.5,16.0,15.9,15.8,16.0,16.5,16.5,16.4,16.0,14.4,11.0),
+    }
+    for row, values in rows.items():
+        for j, z in enumerate(values):
+            points[row+j].z = -z * depth
 
 
 def extend_arm(raw, rings, origin, basis):
@@ -114,6 +135,7 @@ def create(p, side, world, linear, arm_rings):
     nail = linear(colors['nail']) if arm.get('nails', True) else rgb
     import numpy as np
     round_web(raw, shape)
+    sculpt_palm(raw, shape)
     rings = arm_rings(np.array([tuple(wrist + basis @ v) for v in raw[0][:64]]), scale)
     extend_arm(raw, rings, wrist, basis)
     ob = api.anatomy_mesh(raw, basis, wrist, tag, skin, nail_color=nail)
@@ -127,6 +149,9 @@ def create(p, side, world, linear, arm_rings):
         if kind == 2 and raw[3][i+8] != 2:
             assert raw[5][i] == raw[5][i+8]
             ob.data.polygons[i+8].material_index = 2
+    from palm_detail import bake
+    bake(ob, raw, shape, rgb)
+    smooth.uv_smooth = 'NONE'
     ob['show_nails'] = arm.get('nails', True)
     # Workbench uses vertex colours in this template. Preserve curved nail faces.
     layer = ob.data.color_attributes.new(name='Col', type='FLOAT_COLOR', domain='CORNER')
@@ -155,9 +180,11 @@ def describe(ob):
         raise ValueError('Unexpected mirrored hand')
     raw = module().generate(**meta['shape'])
     if 'surface' in meta:
-        if meta['surface'] != SURFACE or fingerprint(ob.data) != meta['rest'] or not ob.matrix_world.is_identity:
+        if meta['surface'] not in ('continuous-1', SURFACE) or fingerprint(ob.data) != meta['rest'] or not ob.matrix_world.is_identity:
             raise ValueError('Changed arm or hand geometry. Rebuild or remap before binding.')
         round_web(raw, meta['shape'])
+        if meta['surface'] == SURFACE:
+            sculpt_palm(raw, meta['shape'])
     elif len(ob.data.vertices) != len(raw[0]) or any(
             (ob.matrix_world @ v.co - (origin + basis @ ref)).length > 1.e-6
             for v, ref in zip(ob.data.vertices, raw[0])):
@@ -243,6 +270,24 @@ class HandCheck:
         import bpy
         self.joined = 'surface' in json.loads(hand['hand_setup'])
         self.stats['shared_wrist'] = self.joined
+        if json.loads(hand['hand_setup']).get('surface') == SURFACE:
+            nodes = hand.data.materials[0].node_tree.nodes
+            shader = next(node for node in nodes if node.type == 'BSDF_PRINCIPLED')
+            link = next(iter(shader.inputs['Base Color'].links), None)
+            img = getattr(link.from_node, 'image', None) if link else None
+            if not img or not img.packed_file or tuple(img.size) != (2048,2048):
+                raise ValueError('Missing packed palm colour map ' + tag)
+            self.stats['palm_texture'] = list(img.size)
+            # Signed depth in the palm frame before deformation, normalized for hand size.
+            meta = json.loads(hand['hand_setup'])
+            from mathutils import Matrix, Vector
+            inv = Matrix(meta['basis']).inverted()
+            co = [inv @ (hand.matrix_world @ v.co - Vector(meta['origin'])) for v in hand.data.vertices[:159]]
+            depth = max(co[i+7].z - min(v.z for v in co[i+2:i+13]) for i in (96,127))
+            self.stats['palm_relief_mm'] = depth * Matrix(meta['basis']).col[2].length * 1000
+            self.stats['forearm_wrist_ratio'] = (co[15]-co[31]).length / (co[47]-co[63]).length
+            if depth > 5*meta['shape'].get('depth',1.) or self.stats['forearm_wrist_ratio'] < 1.05:
+                raise ValueError('Inspect palm depth and wrist taper ' + tag)
         if self.joined:
             # Every wrist edge must join one palm and one arm quad.
             ring = {tuple(sorted((i,(i+1)%32))): set() for i in range(32)}

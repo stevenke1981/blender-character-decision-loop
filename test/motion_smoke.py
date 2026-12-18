@@ -50,6 +50,21 @@ def check_default_web_and_wrist(png):
             assert max(abs(a-b) for a,b in zip(rows, rows[1:])) < 1.2, (png,x)
 
 
+def check_default_palm(png):
+    """At the oblique return, reject the old vertical trench and cylindrical forearm."""
+    from PIL import Image, ImageStat
+    with Image.open(png) as source:
+        green = source.convert('RGB').getchannel('G')
+        for x in (352,928):
+            for y in (410,430,450):
+                strip = [ImageStat.Stat(green.crop((i-2,y-10,i+2,y+10))).mean[0]
+                         for i in range(x-40,x+41,4)]
+                assert max(strip)-min(strip) < 68, (png,x,y)
+            def width(y):
+                return sum(green.getpixel((i,y)) < 208 for i in range(x-100,x+100))
+            assert width(690) > 1.08*width(570), (png,x)
+
+
 with tempfile.TemporaryDirectory() as td:
     take = Path(td) / 'take'
     rig = take / 'rigged.blend'
@@ -72,11 +87,13 @@ with tempfile.TemporaryDirectory() as td:
             assert hand['max_wrist_gap_mm'] < .1 and len(hand['peak_travel_mm']) == 5
             assert list(hand['nail_faces'].values()) == [[6,2]]*5
         blender(rig, 'record_motion.py', '--hands', '--preview')
-        assert len(list((take / 'hands-preview').glob('*.png'))) == 8
+        assert len(list((take / 'hands-preview').glob('*.png'))) == 9
         if '--default-hands' in sys.argv:
             check_default_nails(take / 'hands-preview/0001.png')
             check_default_nails(take / 'hands-preview/0192.png')
             assert all(h['shared_wrist'] for h in data['hands'].values())
+            assert all(h['palm_texture'] == [2048,2048] for h in data['hands'].values())
+            check_default_palm(take / 'hands-preview/0151.png')
             for frame in (1,35,192):
                 check_default_web_and_wrist(take / f'hands-preview/{frame:04d}.png')
     else:
