@@ -3,7 +3,7 @@ name: blender-character-decision-loop
 description: >
   Build a stylized Blender character. For full bodies, show one Nano Banana 3 full-body design and wait for the user's
   approval before generating more views or an Omni Flash 1.2 orbit. Use eight views, lighting fits, enlarged comparisons
-  and Gemini Decision 2 scores to refine the model.
+  and Gemini Decision 2 scores to refine the model. Build and inspect a complete reusable base body before separate clothing.
   Use when the user wants a Blender head, bust or full-body character from generated references, an orbit video turned into
   a model, or a score-and-fix loop with Gemini Decision 2. 中文: Blender 頭部建模, 全身建模, 八視圖, 45 度參考圖, 360 環繞影片,
   抽幀建模, 五官放大對照, 打燈對照, Decision 2 評分修正. Do NOT use for real people's likenesses, props, rigging or animation,
@@ -18,11 +18,20 @@ description: >
 
 ## 開始前
 
-- **順序**：全身任務從第 0 階段開始。先讓使用者確認一張全身圖，再完成頭部建模與修正，最後組裝全身。只做頭部時，在 `studio/character.json` 設 `"head_only": true`，直接做 A、C、D、E，不產生全身圖。
+- **順序**：全身任務從第 0 階段開始。先讓使用者確認一張全身圖，再完成頭部建模與修正，再做完整素體，八視圖檢查通過後才製作可替換服裝。定稿和參考圖照常展示指定服裝。只做頭部時，在 `studio/character.json` 設 `"head_only": true`，直接做 A、C、D、E，不產生全身圖。
 - **工具**：Blender 5.x 與 Cycles、Node 22.15+、Python 3.10+、bash、FFmpeg、Gemini API 金鑰。圖片用 Nano Banana 3，影片用 Omni Flash 1.2，評分用 Gemini Decision 2。
 - **費用**：頭部 6 張圖加一支 8 秒影片，依實際 API 用量計費。全身先生成 1 張 2K 正面圖，確認後另補 3 張與一支影片，改稿另計。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。付費與資料傳送依使用者授權範圍執行，缺少授權時先說明並取得同意。
 - **資料**：參考圖與算圖會送到 Google。只做虛構角色；使用者拿真人照片來時，改成做虛構角色。
 - **金鑰**：只從環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 讀取，不要印出或寫進檔案。
+
+## 在 Codex 桌面逐階段展示（其他介面同樣適用）
+
+直接在目前對話展示結果，不能只存檔、貼路徑或留在工具輸出。每個階段有新結果就展示，除原有定稿確認與必要授權外，不新增等待點。
+
+1. **提示詞**。在生成定稿、改稿、多視圖或影片時，貼出實際送出的完整提示詞、模型及尺寸。多視圖可把共用原文貼一次，再列每個角度的差異。影片另列秒數、比例與四張輸入圖順序。每次成功取回媒體後，`media.js` 會印出本機 `.work/prompts/` 紀錄路徑。用輸出 SHA-256 核對原檔，對齊後以 raw_ 開頭的備份為準。未送出的標為草稿，舊檔無紀錄時註明是依設定還原。禁止展示金鑰、請求標頭、私密資訊或圖片編碼。
+2. **圖片與截圖**。全身任務先嵌入定稿。頭部與全身各自先展示四視圖，影片抽幀後再展示八視圖，標明方位和來源。操作 Blender 視窗時擷取限於本案的視窗截圖。背景模式直接展示實際算圖並標明來源。每輪展示同角度修正前後、關鍵局部放大圖和灰模，說明 Decision 2 的分數、IoU 與取捨，缺分要寫原因。
+3. **影片**。頭部、全身的 `video/orbit.mp4` 與最終 `compare.mp4` 各自在產生或沿用後先驗證可解碼、實際長度及內容。立即嵌入影片，附可開啟的 MP4 連結與實際影片擷取的首幀、四分之一、中段、四分之三及尾幀拼圖。可使用 `frames.py` 的 `--orbit` 輸出。若介面不支援播放，仍須直接展示拼圖並附影片連結。缺檔、僅預檢、生成失敗或驗收未過時明列狀態及原因，禁止拿靜態參考、其他專案影片或假連結充當成品。
+4. **顯示方式**。Codex 桌面用 `![說明](絕對路徑)` 嵌入本機媒體，另附 `[開啟原檔](絕對路徑)`。Windows 路徑用正斜線，空白寫成 `%20`。使用檔案實際存在且已檢視的路徑。最終回覆再附採用版預覽、影片及檔案連結。其他只支援文字的介面提供可直接開啟的本機連結，說明預覽限制。
 
 ## 建立專案
 
@@ -60,7 +69,7 @@ python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg
    ```
 6. **打燈**：做 C 節，然後進入 D 節的修正迴圈。
 
-## B. 全身
+## B. 全身建模先做素體，再做可替換服裝
 
 頭部修正完成並儲存 `head.blend` 後，照 [references/new-body.md](references/new-body.md) 做。依定稿調整其餘視角與影片描述。程式會將核准圖複製到 `body/refs/front.png`。頭部與全身皆用 `node refs.js` 補缺圖。指定角度會重畫該張並計費，全身正面則固定沿用定稿。
 
@@ -72,10 +81,21 @@ node video.js                                   # 確認旋轉一圈、方向固
 $PY frames.py body/video/orbit.mp4 .work/body-orbit --orbit
 $PY measure_body.py                             # 求影片鏡頭的俯角與透視，用剪影切出立體外殼
 $PY stills.py                                   # 8 視圖：前後左右與四個 45°，並檢查姿勢是否一致
-$PY sections.py                                 # 讀出軀幹、腿、鞋的截面
+$PY sections.py                                 # 穿衣剪影只用作外部尺寸上限
 $PY fit_arm.py                                  # 依 8 個剪影擬合手臂與手的骨架
+# B1 先調整 body/params.json 的 base、chest、arm、head
+blender -b --factory-startup --python-exit-code 1 -P build_body.py -- --stage base
+blender -b body/base.blend --python-exit-code 1 -P render.py -- body/base-views front=0 left45=45 left=90 left135=135 back=180 right135=225 right=270 right45=315
+```
+
+**B1 素體檢查**。先保存獨立的 `body/base.blend` 和素體參數快照。檢視並展示八視圖，確認頭頸、軀幹、骨盆、雙臂與手指、雙腿及鞋內足部都有實體，接縫連續、比例合理。素體採中性不透明貼身底色，保持同一 A 姿勢、尺度與原點。不可用衣物填補身體或把衣物外形當作裸露部位的輪廓。檢查通過才進入 B2。沿用定稿授權，無須另等確認。
+
+**B2 穿衣與換裝**。從已檢查的 `BASE` 副本開始，依定稿另建上衣、下裝、鞋、配件。各自獨立網格與集合，衣物改版保留原始素體。穿模先改服裝鬆量，必要時用可逆遮罩，不切掉身體、合併衣物與身體或在皮膚烘入服裝。變更體型、頭部或膚色後先重建並重檢素體。詳見 [換裝檢查](references/new-body.md)。
+
+```bash
 bash round.sh 01 --no-judge
-$PY fit_tone.py .work/body-01/render            # 固定燈光，校正各材質顏色
+blender -b body/body.blend --python-exit-code 1 -P check_wardrobe.py
+$PY fit_tone.py .work/body-01/render            # 固定燈光，校正衣鞋材質，保留素體顏色
 ```
 
 `stills.py` 會印出靜態圖與影片同角度的剪影重合度。**低於 0.93 代表姿勢不同**：把該張寫進 `body/view.json` 的 `detail_only`，它只用於放大圖，整體改用影片截圖比。不要叫模型同時符合兩種姿勢。
@@ -140,6 +160,8 @@ bash run.sh .work/tt $(seq 0 10 350 | awk '{printf "t%03d=%d ",$1,$1}')     # �
 $PY side_by_side.py .work/tt compare.mp4
 blender -b head.blend --python-exit-code 1 -P export_glb.py -- head.glb     # 匯出後會重新匯入檢查；全身換成 body/body.blend
 ```
+
+全身交付須另附 `body/base.blend`、穿衣版 `body/body.blend`、集合切換方法、同角度素體與穿衣圖。重新開啟檔案做換裝檢查，並檢查 GLB 的身體和服裝網格可分別選取。
 
 確認 `params.json` 與最後採用的 `rounds/NN/params.json` 相同，再回報。GLB 不含燈光，在別的檢視器中下巴陰影會不同。
 

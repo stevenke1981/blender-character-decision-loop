@@ -23,4 +23,11 @@ for subject in ('', 'body'):
     p = json.loads((STUDIO / subject / 'params.json').read_text(encoding='utf8')); check(all(re.fullmatch('#[0-9A-Fa-f]{6}', c) for c in p['color'].values()), subject + ' colours')
 p = json.loads((STUDIO / 'body/params.json').read_text(encoding='utf8')); details = json.loads((STUDIO / 'body/questions.json').read_text(encoding='utf8'))['details']
 check(set(p['parts']) == set(details), 'close-up parts and questions differ')
+for name in ('torso', 'leg', 'foot'):
+    rows = p['base'][name]
+    check(all(len(row) == 5 and min(row[3:]) > 0 for row in rows), name + ' invalid cross-section')
+    check(all(a[1] < b[1] for a, b in zip(rows, rows[1:])), name + ' non-increasing height rows')
+view = json.loads((STUDIO / 'body/view.json').read_text(encoding='utf8'))
+check(p['base']['foot'][-1][1] < view['floor'], 'foot extends through sole')
+check(skill.index('--stage base') < skill.index('bash round.sh 01', skill.index('## B.')), 'base must precede outfit')
 print('\n'.join(bad) or f'ok: {len(text)} files'); sys.exit(bool(bad))

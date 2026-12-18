@@ -30,7 +30,10 @@ def main(folder):
     for n in names:
         if not pairs[n]: print(n, 'not seen'); continue
         k = np.median(pairs[n], 0); print(f'{n:9s} reference / model {k.round(2).tolist()}  views {len(pairs[n])}')
-        for key in groups[n]['colours']: p['color'][key] = '#%02X%02X%02X' % tuple(int(round(255 * q)) for q in np.clip(encode(linear(rgb(p['color'][key])) * k), 0, 1))
+        for key in groups[n]['colours']:
+            if 'base' in p and key in ('skin', 'skin_shade', 'nail'):
+                continue  # A clothing pass must not invalidate the saved mannequin.
+            p['color'][key] = '#%02X%02X%02X' % tuple(int(round(255 * q)) for q in np.clip(encode(linear(rgb(p['color'][key])) * k), 0, 1))
     save_params(path, p); print(p['color'])
 
 if __name__ == '__main__':

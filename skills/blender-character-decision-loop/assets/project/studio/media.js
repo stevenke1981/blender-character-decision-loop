@@ -1,5 +1,7 @@
 // Nano Banana 3 (images) and Omni Flash 1.2 (video) through the Interactions API.
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { keyName } from '../src/google.js';
 
 const root = 'https://generativelanguage.googleapis.com/v1beta/';
@@ -35,7 +37,7 @@ async function interact(body, seconds) {
     body: JSON.stringify(body),
   });
   const text = await response.text();
-  if (!response.ok) throw new Error(`${body.model} HTTP ${response.status}: ${text.slice(0, 1500)}`);
+  if (!response.ok) throw new Error(`${body.model} HTTP ${response.status}`);
   return JSON.parse(text);
 }
 
@@ -58,10 +60,31 @@ async function bytes(part) {
 }
 
 async function generate(type, body, seconds) {
+  const prompt = body.input.find(p => p.type === 'text').text;
+  for (const secret of [process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY]) {
+    if (secret?.trim() && prompt.includes(secret.trim())) throw new Error('Secret in prompt');
+  }
   const reply = await interact(body, seconds);
   const part = findMedia(reply, type);
-  if (!part) throw new Error(`${body.model} returned no ${type}: ` + JSON.stringify(reply).slice(0, 1500));
-  return { data: await bytes(part), mime: part.mime_type, usage: reply.usage };
+  if (!part) throw new Error(`${body.model} returned no ${type}`);
+  const data = await bytes(part);
+  // Never retry a paid request because the optional local prompt record failed.
+  try {
+    const folder = new URL('.work/prompts/', subject);
+    const sha256 = createHash('sha256').update(data).digest('hex');
+    const file = new URL(sha256 + '-' + randomUUID() + '.json', folder);
+    const record = {
+      received: new Date().toISOString(), model: body.model, format: body.response_format,
+      prompt,
+      images: body.input.filter(p => p.type === 'image').length, sha256,
+    };
+    await mkdir(folder, { recursive: true });
+    await writeFile(file, JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    console.log('Prompt record:', fileURLToPath(file));
+  } catch {
+    console.warn('No local prompt record. Keep the returned media. Do not resubmit.');
+  }
+  return { data, mime: part.mime_type, usage: reply.usage };
 }
 
 export async function generateImage(text, refs = [], image_size = '1K') {

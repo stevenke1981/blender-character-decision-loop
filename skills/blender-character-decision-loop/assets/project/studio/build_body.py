@@ -1,10 +1,11 @@
-"""Build a clothed full body in Blender from data/sections.npz and params.json, and put the finished head on it.
+"""Build the independent mannequin first (--stage base), then dress a copy from body/base.blend.
 
 SUBJECT=body blender -b --factory-startup --python-exit-code 1 -P build_body.py -- [--params FILE] [--save body/body.blend]
-Parts stay separate: Shirt, Trousers, Shoe.L/R, Arm.L/R (with hand), Chest, Lace.L/R and the objects of head.blend.
+BaseBody includes torso, pelvis, legs and feet. Other parts stay separate: Shirt, Trousers, Shoe.L/R, Arm.L/R (with hand), Chest, Lace.L/R and the objects of head.blend.
 Overlapping pieces of one garment are fused by a voxel remesh, so every part is one closed quad mesh. Colour and the shallow
 seams are functions of position, applied after the remesh.
 """
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -118,8 +119,7 @@ def build_shoes(p, sec, mat):
         if laces: fuse('Lace.' + tag, laces, 1.6, 1, lambda q, n: (np.broadcast_to(base, q.shape), np.zeros(len(q))), mat)
 
 def build_arms(p, mat):
-    c = p['color']; skin, warm, nail = linear(c['skin']), linear(c['skin_shade']), linear(c['nail']); a = p['arm']; bones = [list(b) for b in a['bones']]; sleeve = p['shirt']['sleeve']
-    for i in (0, 1): bones[i] = [*sleeve[i + 1][:3], *(min(bones[i][k], sleeve[i + 1][k] - 13) for k in (3, 4))]                # the upper arm stays inside its sleeve
+    c = p['color']; skin, warm, nail = linear(c['skin']), linear(c['skin_shade']), linear(c['nail']); a = p['arm']; bones = [list(b) for b in a['bones']]
     for side, tag in ((1, 'L'), (-1, 'R')):
         fingers = [flip(f, side) for f in a['fingers']]
         def paint(q, n):
@@ -142,15 +142,99 @@ def add_head(p):
         bpy.context.scene.collection.objects.link(ob); ob.parent = root
     root.scale = [h['scale']] * 3; root.location = world((0, h['floor'], h['d']))
 
-def build(params):
-    for block in (bpy.data.objects, bpy.data.meshes, bpy.data.materials):
-        for item in list(block): block.remove(item)
-    p = json.loads(Path(params).read_text(encoding='utf8')); sec = dict(np.load(HERE / 'data/sections.npz')); skin = material('BodySkin', .5, sss=.25)
-    cloth = material('Cloth', .55, shine=.3); build_shirt(p, sec, cloth); build_trousers(p, sec, cloth); build_shoes(p, sec, material('Shoe', .6, shine=.3)); build_arms(p, skin)
-    fuse('Chest', [tube(p['chest'], 48, False, True)], 5, 3, lambda q, n: (np.broadcast_to(linear(p['color']['skin']), q.shape), np.zeros(len(q))), skin)
-    info = {o.name: orient(o) for o in bpy.data.objects}; add_head(p); return info
+def collect(name, objects):
+    col = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(col)
+    for ob in objects:
+        for old in list(ob.users_collection):
+            old.objects.unlink(ob)
+        col.objects.link(ob)
+    return col
+
+
+def base_key(p):
+    data = {k: p[k] for k in ('base', 'head', 'chest', 'arm')}
+    data['colors'] = [p['color'][k] for k in ('skin', 'skin_shade', 'nail')]
+    data['scale'] = (S, FLOOR)
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode())
+    digest.update((CODE / 'head.blend').read_bytes())
+    return digest.hexdigest()
+
+
+def foot_sections(points):
+    # Keep each ring horizontal as the foot extends forward from the ankle.
+    x, row, depth, width, length = np.asarray(points, float).T
+    if not np.all(np.diff(row) > 0) or row[-1] >= FLOOR:
+        raise ValueError('Foot rows must increase and leave room for the sole.')
+    v = np.linspace(row[0], row[-1], 28)[:, None]
+    a = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+    rings = np.stack(np.broadcast_arrays(np.interp(v, row, x) + np.interp(v, row, width) * np.sin(a),
+                                         v, np.interp(v, row, depth) + np.interp(v, row, length) * np.cos(a)), -1)
+    return stack(rings)
+
+
+def build_base(p):
+    b = p['base']
+    skin = material('BodySkin', .5, sss=.25)
+    pieces = [tube(b['torso'], 48, False, False)]
+    for side in (1, -1):
+        pieces.extend([tube(flip(b['leg'], side), 36), foot_sections(flip(b['foot'], side))])
+    def flat(c):
+        return lambda q, n: (np.broadcast_to(linear(c), q.shape), np.zeros(len(q)))
+    body = fuse('BaseBody', pieces, 4, 4, flat(b['colour']), material('Mannequin', .6))
+    if min(v.co.z for v in body.data.vertices) < 0:
+        raise ValueError('Base body extends below the ground plane.')
+    build_arms(p, skin)
+    fuse('Chest', [tube(p['chest'], 48, False, True)], 5, 3, flat(p['color']['skin']), skin)
+    info = {o.name: orient(o) for o in bpy.data.objects}
+    add_head(p)
+    col = collect('BASE', list(bpy.context.scene.objects))
+    col['source'] = base_key(p)
+    return info
+
+
+def dress(p):
+    base = HERE / 'base.blend'
+    if not base.is_file():
+        raise FileNotFoundError('Missing body/base.blend. Run build_body.py -- --stage base and inspect eight views first.')
+    with bpy.data.libraries.load(str(base)) as (src, dst):
+        if 'BASE' not in src.collections:
+            raise ValueError('Expected a BASE collection in body/base.blend')
+        dst.collections = ['BASE']
+    col = dst.collections[0]
+    if col.get('source') != base_key(p):
+        raise ValueError('Base inputs changed. Rebuild and inspect body/base.blend before dressing.')
+    bpy.context.scene.collection.children.link(col)
+    sec = dict(np.load(HERE / 'data/sections.npz'))
+    cloth = material('Cloth', .55, shine=.3)
+    info = {}
+    for name, fn, mat in [('OUTFIT', build_shirt, cloth), ('BOTTOM', build_trousers, cloth),
+                          ('SHOES', build_shoes, material('Shoe', .6, shine=.3))]:
+        before = set(bpy.context.scene.objects)
+        fn(p, sec, mat)
+        new = set(bpy.context.scene.objects) - before
+        collect(name, sorted(new, key=lambda o: o.name))
+        info.update({o.name: orient(o) for o in new})
+    return info
+
+
+def build(params, stage='dress'):
+    if HERE != CODE / 'body':
+        raise ValueError('Set SUBJECT=body before building the full body.')
+    if stage not in ('base', 'dress'):
+        raise ValueError('Expected --stage base or --stage dress')
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    p = json.loads(Path(params).read_text(encoding='utf8'))
+    return build_base(p) if stage == 'base' else dress(p)
+
 
 if __name__ == '__main__':
-    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []; opt = dict(zip(argv[::2], argv[1::2]))
-    print('MESH', json.dumps(build(opt.get('--params', HERE / 'params.json'))))
-    bpy.ops.wm.save_as_mainfile(filepath=str(Path(opt.get('--save', HERE / 'body.blend')).resolve()), compress=True)
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    opt = dict(zip(argv[::2], argv[1::2]))
+    stage = opt.get('--stage', 'dress')
+    print('MESH', json.dumps(build(opt.get('--params', HERE / 'params.json'), stage)))
+    default = HERE / ('base.blend' if stage == 'base' else 'body.blend')
+    target = Path(opt.get('--save', default)).resolve()
+    if stage == 'dress' and target == (HERE / 'base.blend').resolve():
+        raise ValueError('Choose a different output to preserve the base.')
+    bpy.ops.wm.save_as_mainfile(filepath=str(target), compress=True)
