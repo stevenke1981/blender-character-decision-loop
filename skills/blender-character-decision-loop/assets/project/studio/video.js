@@ -2,7 +2,7 @@
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { generateVideo, subject, videoModel } from './media.js';
+import { generateVideo, subject, videoModel, orbitDuration } from './media.js';
 import { approvedDesign } from './design.js';
 await approvedDesign();
 const args = process.argv.slice(2);
@@ -13,7 +13,7 @@ const refs = views.map(v => new URL(`refs/${v}.png`, subject));
 const prompt = JSON.parse(await readFile(new URL('character.json', subject), 'utf8')).video;
 if (!prompt?.trim()) throw new Error('Missing video prompt in character.json');
 const hash = data => createHash('sha256').update(data).digest('hex');
-const inputs = { model: videoModel, subject: process.env.SUBJECT || 'head', prompt: hash(prompt), views: {} };
+const inputs = { model: videoModel, duration: orbitDuration, subject: process.env.SUBJECT || 'head', prompt: hash(prompt), views: {} };
 for (const [i, ref] of refs.entries()) {
   const data = await readFile(ref);
   if (data.length < 24 || data.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
@@ -25,7 +25,7 @@ const folder = new URL('video/', subject);
 const mp4 = new URL(name + '.mp4', folder);
 const pending = new URL(name + '.pending.json', folder);
 const receipt = new URL(name + '.json', folder);
-console.log(inputs.subject, videoModel, views.join(' -> '), mp4.href);
+console.log(inputs.subject, videoModel, orbitDuration, views.join(' -> '), mp4.href);
 if (existsSync(mp4) || existsSync(receipt)) {
   if (!existsSync(mp4) || !existsSync(receipt)) throw new Error('Unverified existing output. Inspect before resubmitting.');
   const saved = JSON.parse(await readFile(receipt, 'utf8'));

@@ -20,7 +20,7 @@ description: >
 
 - **順序**：全身任務從第 0 階段開始。先讓使用者確認一張全身圖，再完成頭部建模與修正，最後組裝全身。只做頭部時，在 `studio/character.json` 設 `"head_only": true`，直接做 A、C、D、E，不產生全身圖。
 - **工具**：Blender 5.x 與 Cycles、Node 22.15+、Python 3.10+、bash、FFmpeg、Gemini API 金鑰。圖片用 Nano Banana 3，影片用 Omni Flash 1.2，評分用 Gemini Decision 2。
-- **費用**：頭部 6 張圖加一支 10 秒影片約 US$1。全身先生成 1 張 2K 正面圖，確認後另補 3 張與一支影片，改稿另計。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。付費與資料傳送依使用者授權範圍執行，缺少授權時先說明並取得同意。
+- **費用**：頭部 6 張圖加一支 8 秒影片，依實際 API 用量計費。全身先生成 1 張 2K 正面圖，確認後另補 3 張與一支影片，改稿另計。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。付費與資料傳送依使用者授權範圍執行，缺少授權時先說明並取得同意。
 - **資料**：參考圖與算圖會送到 Google。只做虛構角色；使用者拿真人照片來時，改成做虛構角色。
 - **金鑰**：只從環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 讀取，不要印出或寫進檔案。
 
@@ -49,7 +49,7 @@ python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg
    node video.js
    $PY frames.py video/orbit.mp4 .work/head-orbit --orbit
    ```
-   - `video.js` 按正面、左側、背面、右側讀取對齊後的 PNG，交給 `media.js` 隨提示詞直接送到 Gemini Interactions API 的 Omni Flash 1.2（`gemini-omni-1.2-flash`）。請求 10 秒、720p、16:9，下載結果並保存 `video/orbit.mp4` 與 `video/orbit.json`。上、下視圖留給建模。`--check` 只做離線預檢，不算完成影片。
+   - `video.js` 按正面、左側、背面、右側讀取對齊後的 PNG，交給 `media.js` 隨提示詞直接送到 Gemini Interactions API 的 Omni Flash 1.2（`gemini-omni-1.2-flash`）。請求 8 秒、720p、16:9，下載結果並保存 `video/orbit.mp4` 與 `video/orbit.json`。上、下視圖留給建模。`--check` 只做離線預檢，不算完成影片。
    - 打開 `.work/head-orbit/orbit.jpg` 與必要的原尺寸幀，核對正面 → 鼻尖朝畫面左 → 背面 → 鼻尖朝畫面右 → 回正，無倒轉、變臉、配件換邊或裁切。通過後才進入量測。缺影片時保留進度，說明阻礙；不要自行另畫兩張斜側圖充當影片抽幀。
 3. **量測與 8 視圖**：`$PY measure.py && $PY stills.py`。`stills.py` 印出側面圖的真實角度，並從影片截出左右 45°（`left45`、`right45`）；加上前、後、左、右、上、下共 8 張。**生成的「90° 側面」通常不準**，比對一律用算出的角度。
 4. **第一版**：讀 [references/new-head.md](references/new-head.md) 照清單描點，再跑 `bash round.sh 01 --no-judge`。

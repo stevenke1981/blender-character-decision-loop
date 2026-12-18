@@ -72,7 +72,8 @@ export async function generateImage(text, refs = [], image_size = '1K') {
   }, 300);
 }
 
-export async function generateVideo(text, refs = [], { duration = '10s', resolution = '720p' } = {}) {
+export const orbitDuration = '8s';
+export async function generateVideo(text, refs = [], { duration = orbitDuration, resolution = '720p' } = {}) {
   return generate('video', {
     model: videoModel,
     input: [...await Promise.all(refs.map(imagePart)), { type: 'text', text }],
