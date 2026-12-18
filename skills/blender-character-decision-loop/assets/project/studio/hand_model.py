@@ -34,14 +34,61 @@ def enabled(p):
     return mode == 'anatomical' or (mode == 'auto' and LOCAL.is_file())
 
 
-def sharp_ring(mesh, first):
-    for edge in mesh.edges:
-        a, b = edge.vertices
-        if first <= a < first+32 and first <= b < first+32:
-            edge.use_edge_sharp = True
+SURFACE = 'continuous-1'
+CAP = range(223, 236)
 
 
-def create(p, side, world, linear):
+def round_web(raw, shape):
+    """Ease the thenar fold into the first web. Local coordinates in mm."""
+    points, _, weights = raw[:3]
+    # Widen the web and carry it towards the proximal thumb. Spread flexion
+    # across the saddle instead of pivoting the entire web with the first bone.
+    targets = {
+        79: (29, 8, -2), 110: (32, 27, -14), 111: (32, 27, 7),
+        141: (36, 49, -12), 142: (40, 57, -5), 143: (36, 49, 6),
+        173: (37, 66, -11), 174: (39, 66, -2), 175: (37, 66, 7),
+        633: (41, 43, -17), 636: (43, 16, -8), 639: (41, 43, 0), 640: (42, 52, -7),
+        641: (45, 43, -17), 647: (46, 44, -1), 648: (45, 50, -8),
+        649: (46, 45, -18), 655: (50, 46, -3), 656: (48, 51, -9),
+    }
+    for i, (x,y,z) in targets.items():
+        points[i].xyz = x*shape.get('breadth', 1.), y, z*shape.get('depth', 1.)
+    for i, flex in ((142,.23), (640,.45), (648,.66), (656,.82)):
+        weights[i] = {'Hand':1-flex, 'Thumb.1':flex}
+
+
+def extend_arm(raw, rings, origin, basis):
+    """Continue the original 32 vertices with quads. Move the wrist cap to the shoulder."""
+    from mathutils import Vector
+    pts, faces, _, mats, _, tags = raw
+    inv = basis.inverted()
+    prev = list(range(32))
+    for ring in reversed(rings):
+        row = list(range(len(pts), len(pts)+32))
+        pts.extend(inv @ (Vector(v)-origin) for v in ring)
+        for j in range(32):
+            faces.append([prev[j-1], prev[j], row[j], row[j-1]])
+            mats.append(0)
+            tags.append('Arm')
+        prev = row
+    for j, i in enumerate(CAP, 1):
+        pts[i] = (pts[prev[j]] + pts[prev[30-j]])*.5
+    for k in range(188, 216):
+        assert all(i < 32 or i in CAP for i in faces[k])
+        faces[k] = [prev[i] if i < 32 else i for i in faces[k]]
+
+
+def fingerprint(mesh):
+    from array import array
+    h = hashlib.sha256()
+    for items, key, code, length in ((mesh.vertices,'co','f',3), (mesh.loops,'vertex_index','i',1)):
+        buf = array(code, [0]) * (len(items)*length)
+        items.foreach_get(key, buf)
+        h.update(buf.tobytes())
+    return h.hexdigest()
+
+
+def create(p, side, world, linear, arm_rings):
     import bpy
     from mathutils import Matrix, Vector
     arm, colors = p['arm'], p['color']
@@ -65,8 +112,13 @@ def create(p, side, world, linear):
     rgb = linear(colors['skin'])
     skin = api.material('Palm' + tag, rgb, .52)
     nail = linear(colors['nail']) if arm.get('nails', True) else rgb
+    import numpy as np
+    round_web(raw, shape)
+    rings = arm_rings(np.array([tuple(wrist + basis @ v) for v in raw[0][:64]]), scale)
+    extend_arm(raw, rings, wrist, basis)
     ob = api.anatomy_mesh(raw, basis, wrist, tag, skin, nail_color=nail)
-    sharp_ring(ob.data, 0)
+    smooth = ob.modifiers.new('Continuous surface', 'SUBSURF')
+    smooth.levels = smooth.render_levels = 1
     # Each nail bed ends in two dorsal faces. The neighbouring distal strip
     # follows the curved surface, including the thumb's axial rotation.
     tip = linear(colors.get('nail_tip', '#FFF2E2')) if arm.get('nails', True) else rgb
@@ -83,9 +135,10 @@ def create(p, side, world, linear):
         for i in face.loop_indices:
             layer.data[i].color = (*color, 1.)
     ob['hand_setup'] = json.dumps(dict(source=SOURCE, side=tag, origin=list(wrist),
-                                       basis=[list(r) for r in basis], shape=shape))
+                                       basis=[list(r) for r in basis], shape=shape,
+                                       surface=SURFACE, rest=fingerprint(ob.data)))
     stats = api.audit(ob)
-    if stats['vertices'] != 722 or stats['quads'] != 720 or api.overlap_count(ob.data):
+    if stats['vertices'] != 722+32*len(rings) or stats['quads'] != 720+32*len(rings) or api.overlap_count(ob.data):
         raise ValueError('Unexpected hand topology or UV overlap ' + tag)
     print('HAND', tag, stats, flush=True)
     return ob, scale
@@ -101,7 +154,11 @@ def describe(ob):
     if basis.determinant() * (1 if tag == '.L' else -1) <= 0:
         raise ValueError('Unexpected mirrored hand')
     raw = module().generate(**meta['shape'])
-    if len(ob.data.vertices) != len(raw[0]) or any(
+    if 'surface' in meta:
+        if meta['surface'] != SURFACE or fingerprint(ob.data) != meta['rest'] or not ob.matrix_world.is_identity:
+            raise ValueError('Changed arm or hand geometry. Rebuild or remap before binding.')
+        round_web(raw, meta['shape'])
+    elif len(ob.data.vertices) != len(raw[0]) or any(
             (ob.matrix_world @ v.co - (origin + basis @ ref)).length > 1.e-6
             for v, ref in zip(ob.data.vertices, raw[0])):
         raise ValueError('Hand topology or rest coordinates changed. Remap weights before binding.')
@@ -134,14 +191,27 @@ def attach_bones(ob, data):
 
 def bind(ob, rig):
     tag, _, _, raw = describe(ob)
-    for index, row in enumerate(raw[2]):
+    joined = 'surface' in json.loads(ob['hand_setup'])
+    elbow = rig.data.bones['forearm'+tag].head_local
+    height = rig.data.bones['head'].tail_local.z
+    for index, vertex in enumerate(ob.data.vertices):
+        if joined and (index in CAP or index >= len(raw[2])):
+            t = max(0., min(1., .5 + (elbow.z - vertex.co.z)/(.092*height)))
+            flex = t*t*(3-2*t)
+            row = {'upper_arm': 1-flex, 'forearm': flex}
+        else:
+            row = raw[2][index]
         for key, value in row.items():
+            if not value: continue
             name = map_name(key, tag)
             if name not in rig.data.bones:
                 raise ValueError('Missing ' + name)
             group = ob.vertex_groups.get(name) or ob.vertex_groups.new(name=name)
             group.add([index], value/sum(row.values()), 'REPLACE')
-    ob.modifiers.new('Finger skin', 'ARMATURE').object = rig
+    skin = ob.modifiers.new('Finger skin', 'ARMATURE')
+    skin.object = rig
+    if joined:
+        ob.modifiers.move(len(ob.modifiers)-1, 0)
     return module().audit(ob)['vertices']
 
 
@@ -171,14 +241,26 @@ class HandCheck:
         self.stats['peak_travel_mm'] = dict.fromkeys(DIGITS, 0.)
         from mathutils.kdtree import KDTree
         import bpy
-        self.arm = bpy.context.scene.objects['Arm'+tag]
-        tree = KDTree(len(self.arm.data.vertices))
-        for v in self.arm.data.vertices:
-            tree.insert(self.arm.matrix_world @ v.co, v.index)
-        tree.balance()
-        self.rim = [tree.find(hand.matrix_world @ v.co)[1] for v in hand.data.vertices[:32]]
-        if len(set(self.rim)) != 32:
-            raise ValueError('Unmatched wrist ring ' + tag)
+        self.joined = 'surface' in json.loads(hand['hand_setup'])
+        self.stats['shared_wrist'] = self.joined
+        if self.joined:
+            # Every wrist edge must join one palm and one arm quad.
+            ring = {tuple(sorted((i,(i+1)%32))): set() for i in range(32)}
+            for f in hand.data.polygons:
+                for edge in f.edge_keys:
+                    if edge in ring:
+                        ring[edge].add(f.index >= len(raw[1]))
+            if any(s != {True,False} for s in ring.values()):
+                raise ValueError('Wrist is not a shared loop ' + tag)
+        else:
+            self.arm = bpy.context.scene.objects['Arm'+tag]
+            tree = KDTree(len(self.arm.data.vertices))
+            for v in self.arm.data.vertices:
+                tree.insert(self.arm.matrix_world @ v.co, v.index)
+            tree.balance()
+            self.rim = [tree.find(hand.matrix_world @ v.co)[1] for v in hand.data.vertices[:32]]
+            if len(set(self.rim)) != 32:
+                raise ValueError('Unmatched wrist ring ' + tag)
         self.stats['max_wrist_gap_mm'] = 0.
         colors = [tuple(m.diffuse_color)[:3] for m in hand.data.materials[:3] if m]
         distinct = len(colors) == 3 and all(
@@ -188,7 +270,7 @@ class HandCheck:
         self.stats['nail_faces'] = {}
         self.tips = {}
         for digit in DIGITS:
-            patch = [f.material_index for f in hand.data.polygons if raw[5][f.index] == digit]
+            patch = [f.material_index for f in hand.data.polygons if f.index < len(raw[5]) and raw[5][f.index] == digit]
             self.stats['nail_faces'][digit] = [patch.count(1), patch.count(2)]
             key = digit + '.3' + tag
             if not rig.pose.bones.get(key) or not hand.vertex_groups.get(key):
@@ -200,10 +282,11 @@ class HandCheck:
     def sample(self, f, depsgraph):
         ev = self.hand.evaluated_get(depsgraph)
         mesh = ev.data
-        arm = self.arm.evaluated_get(depsgraph)
-        gap = max((ev.matrix_world @ mesh.vertices[i].co -
-                   arm.matrix_world @ arm.data.vertices[j].co).length for i,j in enumerate(self.rim))
-        self.stats['max_wrist_gap_mm'] = max(self.stats['max_wrist_gap_mm'], gap*1000)
+        if not self.joined:
+            arm = self.arm.evaluated_get(depsgraph)
+            gap = max((ev.matrix_world @ mesh.vertices[i].co -
+                       arm.matrix_world @ arm.data.vertices[j].co).length for i,j in enumerate(self.rim))
+            self.stats['max_wrist_gap_mm'] = max(self.stats['max_wrist_gap_mm'], gap*1000)
         if module().collisions(mesh):
             self.stats['intersection_frames'].append(f)
         palm = self.rig.matrix_world @ self.rig.pose.bones['hand'+self.tag].matrix

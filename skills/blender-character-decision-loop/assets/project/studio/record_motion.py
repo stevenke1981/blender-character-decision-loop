@@ -77,7 +77,8 @@ def inspect_hands(cam):
         size = frame.col[1].length
         up, back = frame.col[1].normalized(), frame.col[2].normalized()
         basis = Matrix((up.cross(back), up, back)).to_4x4()
-        for source in (hand, scene.objects['Arm'+side]):
+        sources = (hand,) if report['hands'][side].get('shared_wrist') else (hand, scene.objects['Arm'+side])
+        for source in sources:
             copy = bpy.data.objects.new('Study '+source.name, source.data.copy())
             scene.collection.objects.link(copy)
             if source != hand:
@@ -99,6 +100,10 @@ def inspect_hands(cam):
             obj = source.evaluated_get(deps)
             copy.matrix_world = (view @ basis @ Matrix.Translation(-pb.bone.head_local)
                                  @ matrix.inverted() @ obj.matrix_world)
+            if len(obj.data.vertices) != len(copy.data.vertices):
+                old = copy.data
+                copy.data = bpy.data.meshes.new_from_object(obj, depsgraph=deps)
+                bpy.data.meshes.remove(old)
             coords = [0.] * (len(obj.data.vertices)*3)
             obj.data.vertices.foreach_get('co', coords)
             copy.data.vertices.foreach_set('co', coords)

@@ -1,8 +1,8 @@
 """Build the independent mannequin first (--stage base), then dress a copy from body/base.blend.
 
 SUBJECT=body blender -b --factory-startup --python-exit-code 1 -P build_body.py -- [--params FILE] [--save body/body.blend]
-BaseBody includes torso, pelvis, legs and feet. Other parts stay separate: Shirt, Trousers, Shoe.L/R, Arm.L/R, optional Hand.L/R, Chest, Lace.L/R and the objects of head.blend.
-Overlapping pieces of one garment are fused by a voxel remesh, while the separate forearms have closed triangle fans. Colour and the shallow
+BaseBody includes torso, pelvis, legs and feet. Other parts stay separate: Shirt, Trousers, Shoe.L/R, Hand.L/R (including arms) or legacy Arm.L/R, Chest, Lace.L/R and the objects of head.blend.
+Overlapping pieces of one garment are fused by a voxel remesh. Colour and the shallow
 seams are functions of position, applied after the remesh.
 """
 import hashlib
@@ -32,9 +32,9 @@ def stack(rings):
     n, m, _ = rings.shape; co = np.vstack([rings.reshape(-1, 3), rings[0].mean(0), rings[-1].mean(0)])
     return co, [grid(n, m), fan(0, m, n * m)[:, ::-1], fan((n - 1) * m, m, n * m + 1)]
 
-def tube(points, sides=28, round_start=True, round_end=True):
+def tube(points, sides=28, round_start=True, round_end=True, step=8.):
     """Limb around a bone chain. Each point is (x, v, d, radius across, radius front to back)."""
-    q, t = spine(points); axis = np.gradient(q[:, :3], axis=0); axis /= np.linalg.norm(axis, axis=1)[:, None]
+    q, t = spine(points, step); axis = np.gradient(q[:, :3], axis=0); axis /= np.linalg.norm(axis, axis=1)[:, None]
     deep = np.array([0, 0, 1.]) - axis * axis[:, 2:]; deep /= np.linalg.norm(deep, axis=1)[:, None]; across = np.cross(axis, deep)
     a = np.linspace(0, 2 * np.pi, sides, endpoint=False); ring = lambda c, i, k: c + k * (np.cos(a)[:, None] * across[i] * q[i, 3] + np.sin(a)[:, None] * deep[i] * q[i, 4])
     rings = [ring(q[i, :3], i, 1) for i in range(len(q))]; cap = np.radians([80, 60, 40, 20])
@@ -119,37 +119,30 @@ def build_shoes(p, sec, mat):
         laces = [lace(v0, w, k) for v0, w in s['laces'] for k in (5, -5)]
         if laces: fuse('Lace.' + tag, laces, 1.6, 1, lambda q, n: (np.broadcast_to(base, q.shape), np.zeros(len(q))), mat)
 
-def arm_socket(stem, hand, scale):
-    # Match the actual 32-point wrist rim. Keep the two capped meshes individually removable.
-    rim = np.array([tuple(v.co) for v in hand.data.vertices[:32]])
-    near = np.array([tuple(v.co) for v in hand.data.vertices[32:64]])
-    proximal = pixels(rim - (near-rim)*.15)
-    stem[-1, :3] = proximal.mean(0)
+def arm_rings(stem, wrist, scale):
+    """Return shoulder-to-wrist rings in the hand's vertex order. No internal cap."""
+    rim, near = wrist[:32], wrist[32:64]
+    tangent = near - rim
+    stem[-1, :3] = pixels(rim - .45*tangent).mean(0)
     stem[-1, 3:] = np.array([18., 29.]) * scale / S
-    co, _ = tube(stem, 32, round_end=False)
+    co, _ = tube(stem, 32, round_end=False, step=17.)
     rings = world(co[:-2].reshape(-1, 32, 3))
-    choices = [np.roll(row, i, axis=0) for row in (rim, rim[::-1]) for i in range(32)]
-    order = min(range(len(choices)), key=lambda k: np.linalg.norm(rings[-1]-choices[k]))
-    goal = choices[order]
-    tangent = np.roll((near if order < 32 else near[::-1]), order % 32, axis=0)-goal
-    for i in range(1, min(len(rings), 11)):
-        t = (i-1)/10
-        alpha = (1-t)**2*(1+2*t)
-        rings[-i] += alpha*(goal - tangent*(.15 + (i-1)*.23) - rings[-i])
-    # A short internal lip, with the visible ring coincident at rest and throughout wrist motion.
-    lip = goal + .06*tangent + .04*(goal.mean(0)-goal)
-    return stack(np.concatenate((rings, [goal, lip])))
+    orders = [np.roll(row, k) for row in (np.arange(32), np.arange(31,-1,-1)) for k in range(32)]
+    order = min(orders, key=lambda ids: np.linalg.norm(rings[-1, ids]-rim))
+    rings = rings[:, order].copy()
+    # Blend the forearm ellipse into the wrist, matching the longitudinal tangent.
+    for i, row in enumerate(rings[-6:][::-1]):
+        t = i/6
+        row += (1-t)**2*(1+2*t)*(rim - tangent*(.45 + i*.5) - row)
+    return rings
 
 
 def build_arms(p, mat):
     c = p['color']; skin, warm, nail = linear(c['skin']), linear(c['skin_shade']), linear(c['nail']); a = p['arm']; bones = [list(b) for b in a['bones']]
     for side, tag in ((1, 'L'), (-1, 'R')):
         if hand_model.enabled(p):
-            hand, scale = hand_model.create(p, side, world, linear)
-            coords, faces = arm_socket(flip(bones, side), hand, scale)
-            arm = make('Arm.' + tag, coords, faces, skin, mat)
-            # Separate the recessed lip's shading from the visible forearm.
-            hand_model.sharp_ring(arm.data, len(coords) - 66)
+            hand_model.create(p, side, world, linear,
+                              lambda rim, scale: arm_rings(flip(bones, side), rim, scale))
             continue
         print('HANDS legacy: fingers follow the palm', flush=True)
         fingers = [flip(f, side) for f in a['fingers']]
@@ -188,7 +181,7 @@ def base_key(p):
     data['colors'] = [p['color'][k] for k in ('skin', 'skin_shade', 'nail')]
     data['scale'] = (S, FLOOR)
     if hand_model.enabled(p):
-        data['hand_source'] = hand_model.SOURCE
+        data['hand_source'] = (hand_model.SOURCE, hand_model.SURFACE)
         data['nail_tip'] = p['color'].get('nail_tip')
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode())
     digest.update((CODE / 'head.blend').read_bytes())

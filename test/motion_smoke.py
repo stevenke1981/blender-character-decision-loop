@@ -35,6 +35,21 @@ def check_default_nails(png):
                 assert sum(r-g > 25 and abs(g-b) < 8 for r,g,b in (crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata())) > 100, (cx, y)
 
 
+def check_default_web_and_wrist(png):
+    """Fixed camera and default colours only. Detect a V notch or a narrow dark wrist band."""
+    from PIL import Image, ImageStat
+    with Image.open(png) as source:
+        green = source.convert('RGB').getchannel('G')
+        for x0 in (452, 782):
+            contour = [next((y for y in range(366,440) if green.getpixel((x,y)) < 215), 440)
+                       for x in range(x0,x0+46)]
+            deepest = max(contour)
+            assert 398 <= deepest <= 414 and sum(y >= deepest-3 for y in contour) >= 12, (png, x0)
+        for x in (352,928):
+            rows = [ImageStat.Stat(green.crop((x-54,y,x+54,y+1))).mean[0] for y in range(621,659)]
+            assert max(abs(a-b) for a,b in zip(rows, rows[1:])) < 1.2, (png,x)
+
+
 with tempfile.TemporaryDirectory() as td:
     take = Path(td) / 'take'
     rig = take / 'rigged.blend'
@@ -61,6 +76,9 @@ with tempfile.TemporaryDirectory() as td:
         if '--default-hands' in sys.argv:
             check_default_nails(take / 'hands-preview/0001.png')
             check_default_nails(take / 'hands-preview/0192.png')
+            assert all(h['shared_wrist'] for h in data['hands'].values())
+            for frame in (1,35,192):
+                check_default_web_and_wrist(take / f'hands-preview/{frame:04d}.png')
     else:
         blender(rig, 'record_motion.py', '--hands', rejected='verified articulated pair')
     report.write_text(json.dumps(dict(data, sha256='wrong')), encoding='utf8')
