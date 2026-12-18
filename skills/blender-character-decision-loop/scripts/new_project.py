@@ -12,13 +12,27 @@ from pathlib import Path
 
 ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 ap.add_argument('dest', type=Path); ap.add_argument('--ffmpeg', type=Path); ap.add_argument('--no-venv', action='store_true')
+ap.add_argument('--hand-skill', type=Path, help='Local blender-hand-modeling v2.2 skill directory')
 a = ap.parse_args()
 source = Path(__file__).resolve().parent.parent / 'assets/project'
 if not source.is_dir(): sys.exit(f'Template missing: {source}. Reinstall the skill.')
 if a.dest.exists() and (not a.dest.is_dir() or any(a.dest.iterdir())): sys.exit(f'Refusing: {a.dest} exists and is not empty.')
 if a.ffmpeg and not a.ffmpeg.is_file(): sys.exit(f'No such file: {a.ffmpeg}')
-shutil.copytree(source, a.dest, dirs_exist_ok=True)
+sys.path.insert(0, str(source / 'studio'))
+from hand_model import verified
+companion = a.hand_skill or Path(__file__).resolve().parents[2] / 'blender-hand-modeling'
+hand = companion / 'scripts' / 'anatomy.py'
+if a.hand_skill and not hand.is_file():
+    ap.error('Expected scripts/anatomy.py under --hand-skill')
+module_text = verified(hand) if hand.is_file() else None
+shutil.copytree(source, a.dest, dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns('__pycache__', '_hand_anatomy.py'))
 work = a.dest / 'studio'
+if module_text:
+    (work / '_hand_anatomy.py').write_bytes(module_text.encode())
+    print('HANDS anatomical, local module verified')
+else:
+    print('HANDS legacy only. Install the companion or supply --hand-skill for articulated fingers.')
 if a.ffmpeg: (work / 'ffmpeg.txt').write_text(a.ffmpeg.resolve().as_posix() + '\n', encoding='utf8')
 if not a.no_venv:
     venv = work / '.venv'; uv = shutil.which('uv')

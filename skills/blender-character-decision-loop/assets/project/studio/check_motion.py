@@ -1,9 +1,13 @@
 """Reopen the rig, sample the skinned objects and evaluate contact and motion on every frame."""
 import json
 import hashlib
+import sys
 from pathlib import Path
 import bpy
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hand_model
 
 sc = bpy.context.scene
 src = Path(bpy.data.filepath)
@@ -16,7 +20,11 @@ with src.open('rb') as stream:
         digest.update(chunk)
 rig = sc.objects['Motion rig']
 bones = rig.pose.bones
-assert rig.animation_data.action and len(bones) == 20
+hands = hand_model.pair(sc.objects)
+checks = [hand_model.HandCheck(o, rig) for o in hands]
+options = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
+allow_hidden = '--allow-hidden-nails' in options
+assert rig.animation_data.action and len(bones) == 20 + 19 * len(hands)
 assert (sc.frame_start, sc.frame_end, sc.render.fps, sc.render.fps_base) == (1, 192, 24, 1)
 objs = [o for o in sc.objects if o.type == 'MESH' and not o.get('stage')]
 vertices = 0
@@ -49,6 +57,8 @@ track, mats, slip, lowest, highest = [], [], 0, 1e6, -1e6
 for f in range(1, 193):
     sc.frame_set(f)
     dg = bpy.context.evaluated_depsgraph_get()
+    for check in checks:
+        check.sample(f, dg)
     mats.append([tuple(bones[n].head) for n in ('hand.R', 'pelvis', 'shin.L', 'shin.R')] + [tuple(bones['head'].tail)])
     if f == 1:
         anchors = []
@@ -81,8 +91,11 @@ metrics = dict(file=src.name, sha256=digest.hexdigest(), bones=len(bones), meshe
 passed = (slip < .001 and abs(lowest)<.006 and abs(highest)<.006 and metrics['loop_error_mm'] < 1 and
           metrics['wrist_rise_m'] > .15 and metrics['pelvis_drop_m'] > .035 and metrics['nod_m'] > .02 and
           metrics['mesh_travel_m'] > .12 and metrics['peak_step_m'] < .12)
+metrics['hands'] = {c.tag: c.stats for c in checks}
+metrics['allow_hidden_nails'] = allow_hidden
+passed = passed and all(c.passed(allow_hidden) for c in checks)
 metrics['status'] = 'PASS' if passed else 'FAIL'
 print(metrics, flush=True)
 (dest/'motion-check.json').write_text(json.dumps(metrics,indent=2), encoding='utf8')
 if not passed:
-    raise ValueError('Inspect contact, movement and loop closure before recording.')
+    raise ValueError('Inspect hand diagnostics, contact, movement and loop closure before recording.')

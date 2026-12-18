@@ -2,6 +2,8 @@
 import json
 import re
 import sys
+import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent; SKILL = ROOT / 'skills/blender-character-decision-loop'; STUDIO = SKILL / 'assets/project/studio'; bad = []
@@ -30,4 +32,15 @@ for name in ('torso', 'leg', 'foot'):
 view = json.loads((STUDIO / 'body/view.json').read_text(encoding='utf8'))
 check(p['base']['foot'][-1][1] < view['floor'], 'foot extends through sole')
 check(skill.index('--stage base') < skill.index('bash round.sh 01', skill.index('## B.')), 'base must precede outfit')
+check(p['arm']['hand_mode'] == 'auto' and p['arm']['nails'], 'hand defaults')
+check(not (STUDIO / '_hand_anatomy.py').exists(), 'do not package the local hand module')
+with tempfile.TemporaryDirectory() as td:
+    folder = Path(td)
+    cmd = [sys.executable, SKILL / 'scripts/new_project.py', folder/'out', '--no-venv', '--hand-skill', folder/'local']
+    for reason in ('Expected scripts/anatomy.py', 'Unverified hand module'):
+        result = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
+        check(result.returncode and reason in result.stderr and not (folder/'out').exists(), reason)
+        if not (folder/'local').exists():
+            (folder/'local/scripts').mkdir(parents=True)
+            (folder/'local/scripts/anatomy.py').write_text('raise AssertionError()', encoding='utf8')
 print('\n'.join(bad) or f'ok: {len(text)} files'); sys.exit(bool(bad))

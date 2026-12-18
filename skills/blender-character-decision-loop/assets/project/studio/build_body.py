@@ -1,8 +1,8 @@
 """Build the independent mannequin first (--stage base), then dress a copy from body/base.blend.
 
 SUBJECT=body blender -b --factory-startup --python-exit-code 1 -P build_body.py -- [--params FILE] [--save body/body.blend]
-BaseBody includes torso, pelvis, legs and feet. Other parts stay separate: Shirt, Trousers, Shoe.L/R, Arm.L/R (with hand), Chest, Lace.L/R and the objects of head.blend.
-Overlapping pieces of one garment are fused by a voxel remesh, so every part is one closed quad mesh. Colour and the shallow
+BaseBody includes torso, pelvis, legs and feet. Other parts stay separate: Shirt, Trousers, Shoe.L/R, Arm.L/R, optional Hand.L/R, Chest, Lace.L/R and the objects of head.blend.
+Overlapping pieces of one garment are fused by a voxel remesh, while the separate forearms have closed triangle fans. Colour and the shallow
 seams are functions of position, applied after the remesh.
 """
 import hashlib
@@ -14,6 +14,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hand_model
 from build_head import fan, grid, linear, make, material, orient
 from headform import blur, curve, gauss, smooth
 from place import CODE, FLOOR, HERE, S
@@ -118,9 +119,39 @@ def build_shoes(p, sec, mat):
         laces = [lace(v0, w, k) for v0, w in s['laces'] for k in (5, -5)]
         if laces: fuse('Lace.' + tag, laces, 1.6, 1, lambda q, n: (np.broadcast_to(base, q.shape), np.zeros(len(q))), mat)
 
+def arm_socket(stem, hand, scale):
+    # Match the actual 32-point wrist rim. Keep the two capped meshes individually removable.
+    rim = np.array([tuple(v.co) for v in hand.data.vertices[:32]])
+    near = np.array([tuple(v.co) for v in hand.data.vertices[32:64]])
+    proximal = pixels(rim - (near-rim)*.15)
+    stem[-1, :3] = proximal.mean(0)
+    stem[-1, 3:] = np.array([18., 29.]) * scale / S
+    co, _ = tube(stem, 32, round_end=False)
+    rings = world(co[:-2].reshape(-1, 32, 3))
+    choices = [np.roll(row, i, axis=0) for row in (rim, rim[::-1]) for i in range(32)]
+    order = min(range(len(choices)), key=lambda k: np.linalg.norm(rings[-1]-choices[k]))
+    goal = choices[order]
+    tangent = np.roll((near if order < 32 else near[::-1]), order % 32, axis=0)-goal
+    for i in range(1, min(len(rings), 11)):
+        t = (i-1)/10
+        alpha = (1-t)**2*(1+2*t)
+        rings[-i] += alpha*(goal - tangent*(.15 + (i-1)*.23) - rings[-i])
+    # A short internal lip, with the visible ring coincident at rest and throughout wrist motion.
+    lip = goal + .06*tangent + .04*(goal.mean(0)-goal)
+    return stack(np.concatenate((rings, [goal, lip])))
+
+
 def build_arms(p, mat):
     c = p['color']; skin, warm, nail = linear(c['skin']), linear(c['skin_shade']), linear(c['nail']); a = p['arm']; bones = [list(b) for b in a['bones']]
     for side, tag in ((1, 'L'), (-1, 'R')):
+        if hand_model.enabled(p):
+            hand, scale = hand_model.create(p, side, world, linear)
+            coords, faces = arm_socket(flip(bones, side), hand, scale)
+            arm = make('Arm.' + tag, coords, faces, skin, mat)
+            # Separate the recessed lip's shading from the visible forearm.
+            hand_model.sharp_ring(arm.data, len(coords) - 66)
+            continue
+        print('HANDS legacy: fingers follow the palm', flush=True)
         fingers = [flip(f, side) for f in a['fingers']]
         def paint(q, n):
             col = np.broadcast_to(skin, q.shape).copy(); off = np.zeros(len(q)); near = q[:, 1] > a['bones'][-1][1] - 30
@@ -156,6 +187,9 @@ def base_key(p):
     data = {k: p[k] for k in ('base', 'head', 'chest', 'arm')}
     data['colors'] = [p['color'][k] for k in ('skin', 'skin_shade', 'nail')]
     data['scale'] = (S, FLOOR)
+    if hand_model.enabled(p):
+        data['hand_source'] = hand_model.SOURCE
+        data['nail_tip'] = p['color'].get('nail_tip')
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode())
     digest.update((CODE / 'head.blend').read_bytes())
     return digest.hexdigest()

@@ -6,7 +6,7 @@ description: >
   and Gemini Decision 2 scores to refine the model. Build and inspect a complete reusable base body before separate clothing.
   Use when the user wants a Blender head, bust or full-body character from generated references, an orbit video turned into
   a model, or a score-and-fix loop with Gemini Decision 2. 中文: Blender 頭部建模, 全身建模, 八視圖, 45 度參考圖, 360 環繞影片,
-  抽幀建模, 五官放大對照, 打燈對照, Decision 2 評分修正. 全身綁骨、基本動作、Blender 視窗錄影交付。
+  抽幀建模, 五官放大對照, 打燈對照, Decision 2 評分修正. 全身綁骨、手指建模、拇指對掌、指甲、基本動作、Blender 視窗錄影交付。
   Rig the full body, animate a basic movement test and capture the Blender window. Do NOT use for real people's likenesses, props,
   existing orthographic sheets without Gemini (ortho-reference-blockout), sculpting advice, or one-click image-to-3D.
 ---
@@ -37,7 +37,7 @@ description: >
 ## 建立專案
 
 ```bash
-python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg 路徑>]
+python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg 路徑>] [--hand-skill <本機手部技能根目錄>]
 ```
 
 結束碼 3 表示已建立但缺工具，依 `MISSING` 行補齊。以下指令都在 `<專案>/studio` 執行；`PY` 是 `.venv/Scripts/python.exe`（Windows）或 `.venv/bin/python`。
@@ -88,6 +88,8 @@ $PY fit_arm.py                                  # 依 8 個剪影擬合手臂與
 blender -b --factory-startup --python-exit-code 1 -P build_body.py -- --stage base
 blender -b body/base.blend --python-exit-code 1 -P render.py -- body/base-views front=0 left45=45 left=90 left135=135 back=180 right135=225 right=270 right45=315
 ```
+
+**手部建模**。全身素體優先接入本機 `blender-hand-modeling`，依 [手掌、五指和指甲](references/hands.md) 核對模式。明確要求獨立手指時設 `arm.hand_mode=anatomical`，不得以舊手型交付。展示同角度雙手手背、掌心及側面。手背朝鏡頭時拇指向內，十片指甲的甲床與甲緣都要清楚。
 
 **B1 素體檢查**。先保存獨立的 `body/base.blend` 和素體參數快照。檢視並展示八視圖，確認頭頸、軀幹、骨盆、雙臂與手指、雙腿及鞋內足部都有實體，接縫連續、比例合理。素體採中性不透明貼身底色，保持同一 A 姿勢、尺度與原點。不可用衣物填補身體或把衣物外形當作裸露部位的輪廓。檢查通過才進入 B2。沿用定稿授權，無須另等確認。
 
@@ -160,7 +162,8 @@ for k in same wrong; do node judge.js .work/ctl/$k .work/ctl/$k.json; done
 
 1. 閱讀 [綁骨與動作錄影](references/motion.md)，以靜態模型副本執行 `rig_motion.py`，保留可換裝集合。檢查關節位置、權重、鞋、衣服與配件是否跟隨骨架。既有綁定先另存保護。
 2. 建立可編輯的呼吸待機、點頭、右手揮手和屈膝回正。重新開啟 `rigged.blend`，跑 `check_motion.py`，複查換裝與關鍵影格。測試用人偶只能標示為示範，不可冒充使用者的角色。
-3. 使用 `record_motion.py` 產出乾淨算圖，再於本案獨立 Blender 視窗逐幀錄影。用 `encode_motion.py` 分別編碼及解碼驗證。缺少任何一支影片時，說明原因與未完成範圍。
+3. 有獨立指骨時先測試輕握與鬆開。逐幀檢查腕縫、自交、十指相對掌心的位移與甲色。依手部說明另錄 `--hands` 近拍，展示手背首幀、`hands.mp4` 與 `hands.jpg`。
+4. 使用 `record_motion.py` 產出乾淨算圖，再於本案獨立 Blender 視窗逐幀錄影。用 `encode_motion.py` 分別編碼及解碼驗證。缺少任何一支影片時，說明原因與未完成範圍。
 
 ## F. 交付
 

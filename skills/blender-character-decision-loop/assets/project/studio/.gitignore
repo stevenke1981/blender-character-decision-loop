@@ -3,5 +3,6 @@
 __pycache__/
 *.blend1
 ffmpeg.txt
+_hand_anatomy.py
 *.blend
 *.glb

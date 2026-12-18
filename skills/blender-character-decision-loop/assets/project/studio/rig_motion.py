@@ -7,7 +7,9 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Matrix, Quaternion, Vector
+from mathutils import Quaternion, Vector
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hand_model
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--out', required=True)
@@ -19,6 +21,7 @@ if not bpy.app.background or not bpy.data.filepath or out.exists():
 sc = bpy.context.scene
 view = bpy.context.view_layer
 meshes = [o for o in sc.objects if o.type == 'MESH' and not o.get('stage')]
+hands = hand_model.pair(meshes)
 if not meshes or any(o.type == 'ARMATURE' or o.animation_data for o in sc.objects):
     raise ValueError('Expected an unanimated character without an existing armature.')
 if any(o.vertex_groups or o.data.users > 1 or o.data.shape_keys for o in meshes):
@@ -81,11 +84,18 @@ for tag, side in [('.L', 1), ('.R', -1)]:
     bone('thigh' + tag, q['hip'], q['knee'], 'pelvis')
     bone('shin' + tag, q['knee'], q['ankle'], 'thigh' + tag)
     bone('foot' + tag, q['ankle'], q['toe'], 'shin' + tag)
+hand_frames, finger_bones = {}, set()
+for hand in hands:
+    tag, basis, names = hand_model.attach_bones(hand, data)
+    hand_frames[tag] = basis
+    finger_bones.update(names)
 bpy.ops.object.mode_set(mode='OBJECT')
 view.update()
 
 
 def bind(o):
+    if o in hands:
+        return hand_model.bind(o, rig)
     n = len(o.data.vertices)
     if not n:
         raise ValueError('Empty mesh ' + o.name)
@@ -128,7 +138,7 @@ def bind(o):
         add('thigh.L', hem * (x >= 0))
         add('thigh.R', hem * (x < 0))
         bend = ramp(j['elbow'].z - z, 0, .046 * H)
-        palm = ramp(j['wrist'].z - z, 0, .021 * H)
+        palm = np.zeros(n) if hands else ramp(j['wrist'].z - z, 0, .021 * H)
         for tag, side in [('.L', x >= 0), ('.R', x < 0)]:
             a = side * sleeve
             add('upper_arm' + tag, a * (1 - bend))
@@ -239,6 +249,8 @@ def pose(t):
             rot[thigh] = rot[shin] = Quaternion()
         rot['foot'+tag] = Quaternion()
     for pb in rig.pose.bones:
+        if pb.name in finger_bones:
+            continue
         basis = pb.bone.matrix_local.to_quaternion()
         parent = rot[pb.parent.name] if pb.parent else Quaternion()
         local = basis.inverted() @ parent.inverted() @ rot[pb.name] @ basis
@@ -255,9 +267,14 @@ sc.frame_start, sc.frame_end = 1, 192
 sc.render.fps, sc.render.fps_base = 24, 1
 for f, label in [(1, 'Idle'), (27, 'Nod'), (59, 'Wave R'), (145, 'Squat'), (190, 'Rest')]:
     sc.timeline_markers.new(label, frame=f)
+if hands:
+    sc.timeline_markers.new('Close fingers', frame=12)
+    sc.timeline_markers.new('Reopen', frame=40)
 for f in range(1, 193):
     sc.frame_set(f)
-    pose((f-1)*8/191)
+    t = (f-1)*8/191
+    pose(t)
+    hand_model.animate(rig, hand_frames, t, pulse)
 rig.animation_data.action.name = '01 | Idle - Nod - Wave - Squat'
 sc.frame_set(1)
 bpy.ops.object.select_all(action='DESELECT')

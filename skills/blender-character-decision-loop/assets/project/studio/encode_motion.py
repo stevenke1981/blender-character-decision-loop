@@ -8,10 +8,10 @@ from PIL import Image, ImageChops, ImageStat
 
 ap = argparse.ArgumentParser()
 ap.add_argument('directory', type=Path)
-ap.add_argument('source', choices=['clean', 'window'])
+ap.add_argument('source', choices=['clean', 'window', 'hands'])
 opt = ap.parse_args()
 folder = opt.directory / opt.source
-out = opt.directory / ('motion' if opt.source == 'clean' else 'blender-window')
+out = opt.directory / {'clean':'motion', 'window':'blender-window', 'hands':'hands'}[opt.source]
 paths = [folder / f'{i:04}.png' for i in range(1,193)]
 if sorted(folder.glob('*.png')) != paths:
     raise ValueError('Expected exactly frames 0001 through 0192. Inspect missing or extra frames.')
@@ -48,7 +48,8 @@ if rem or not h:
     raise ValueError('Unexpected decoded byte count')
 strip = Image.frombytes('RGB',(400,192*h),raw)
 sheet = Image.new('RGB',(1200,h*3))
-for i,f in enumerate([1,42,49,79,97,115,145,164,192]):
+samples = [1,24,37,49,61,92,115,145,192] if opt.source == 'hands' else [1,42,49,79,97,115,145,164,192]
+for i,f in enumerate(samples):
     sheet.paste(strip.crop((0,(f-1)*h,400,f*h)), (400*(i%3), h*(i//3)))
 sheet.save(out.with_suffix('.jpg'),quality=95)
 # Detect a static screen or a hidden viewport using motion in the centre, excluding menus.

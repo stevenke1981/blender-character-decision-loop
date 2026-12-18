@@ -11,6 +11,7 @@ from mathutils import Vector
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--window', action='store_true', help='Dedicated disposable Blender process only. Quits after capture.')
+ap.add_argument('--hands', action='store_true', help='Both skinned hands, wrist-local inspection camera')
 ap.add_argument('--preview', action='store_true')
 ap.add_argument('--azimuth', type=float, default=12)
 args = ap.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
@@ -27,7 +28,9 @@ if (report.get('status') != 'PASS' or report.get('file') != src.name or
     raise ValueError('Run check_motion.py on the saved rig before recording.')
 if bpy.app.background == args.window:
     raise ValueError('Use --window only for a new, dedicated Blender UI session.')
-folder = root / ('window' if args.window else 'clean')
+if args.hands and (args.window or len(report.get('hands', {})) != 2):
+    raise ValueError('Use --hands in background mode with a verified articulated pair.')
+folder = root / ('window' if args.window else 'hands' if args.hands else 'clean')
 if args.preview:
     folder = folder.with_name(folder.name + '-preview')
 folder.mkdir(exist_ok=False)
@@ -57,6 +60,53 @@ def shade(s):
     s.show_specular_highlight = True
 
 
+def inspect_hands(cam):
+    # Preserve handedness. Only rotate the evaluated 3D geometry into the two inspection views.
+    from mathutils import Matrix
+    scene.display.shading.color_type = 'MATERIAL'
+    scene.display.shading.cavity_type = 'BOTH'
+    scene.display.shading.curvature_ridge_factor = 1.3
+    for obj in list(scene.objects):
+        obj.hide_render = True
+    cam.hide_render = False
+    cam.rotation_euler = (0, 0, 0)
+    pairs = []
+    for i, side in enumerate(('.L', '.R')):
+        hand = scene.objects['Hand'+side]
+        frame = Matrix(json.loads(hand['hand_setup'])['basis'])
+        size = frame.col[1].length
+        up, back = frame.col[1].normalized(), frame.col[2].normalized()
+        basis = Matrix((up.cross(back), up, back)).to_4x4()
+        for source in (hand, scene.objects['Arm'+side]):
+            copy = bpy.data.objects.new('Study '+source.name, source.data.copy())
+            scene.collection.objects.link(copy)
+            if source != hand:
+                copy.data.materials[0] = hand.data.materials[0]
+            pairs.append((source, copy, side, basis, i))
+    cam.location = (0, size * 66, 2.)
+    cam.data.ortho_scale = size * 477
+    views = (1, 22, 35, 42, 51, 84, 116, 192) if args.preview else range(1, 193)
+    for f in views:
+        scene.frame_set(f)
+        deps = bpy.context.evaluated_depsgraph_get()
+        phase = min(1., max(0., min(f-58, 192-f)/54))
+        angle = math.radians(12 + 168 * phase**2 * (3-2*phase))
+        for source, copy, side, basis, i in pairs:
+            pb = rig.pose.bones['hand'+side]
+            matrix = rig.matrix_world @ pb.matrix @ pb.bone.matrix_local.inverted()
+            view = Matrix.Translation(((i-.5)*215*size, 0, 0))
+            view @= Matrix.Rotation(angle * (2*i-1), 4, 'Y')
+            obj = source.evaluated_get(deps)
+            copy.matrix_world = (view @ basis @ Matrix.Translation(-pb.bone.head_local)
+                                 @ matrix.inverted() @ obj.matrix_world)
+            coords = [0.] * (len(obj.data.vertices)*3)
+            obj.data.vertices.foreach_get('co', coords)
+            copy.data.vertices.foreach_set('co', coords)
+            copy.data.update()
+        scene.render.filepath = str(folder / f'{f:04}.png')
+        bpy.ops.render.render(write_still=True)
+
+
 def render():
     scene.render.engine = 'BLENDER_WORKBENCH'
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
@@ -72,6 +122,8 @@ def render():
     cam.data.type = 'ORTHO'
     cam.data.ortho_scale = H*2.28
     scene.camera = cam
+    if args.hands:
+        return inspect_hands(cam)
     for o in scene.objects:
         if o.name.startswith('Ink | '):
             o.hide_render = True
