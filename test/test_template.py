@@ -34,6 +34,10 @@ check(p['base']['foot'][-1][1] < view['floor'], 'foot extends through sole')
 check(skill.index('--stage base') < skill.index('bash round.sh 01', skill.index('## B.')), 'base must precede outfit')
 check(p['arm']['hand_mode'] == 'auto' and p['arm']['nails'], 'hand defaults')
 check(not (STUDIO / '_hand_anatomy.py').exists(), 'do not package the local hand module')
+check((STUDIO / 'audit_blend.py').exists(), 'missing audit_blend.py')
+check((STUDIO / 'split_head_sheet.py').exists(), 'missing split_head_sheet.py')
+check((STUDIO / 'crop_head_orbit.py').exists(), 'missing crop_head_orbit.py')
+check((SKILL / 'references/craft-diagnostics.md').exists(), 'missing references/craft-diagnostics.md')
 with tempfile.TemporaryDirectory() as td:
     folder = Path(td)
     cmd = [sys.executable, SKILL / 'scripts/new_project.py', folder/'out', '--no-venv', '--hand-skill', folder/'local']

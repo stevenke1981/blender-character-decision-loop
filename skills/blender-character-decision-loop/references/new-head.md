@@ -1,5 +1,7 @@
 # 頭部換角色：要重新描的點
 
+> **省點數預設**：頭部參考圖預設整合成 **1 張 3×2 多視圖設定圖**（`refs/head_sheet.png`，列序 `front, left, right, back, top, bottom`），執行 `$PY split_head_sheet.py refs/head_sheet.png --layout 3x2 --out refs` 自動切分；360° 環繞影片預設**沿用全身那 1 支**，以 `$PY crop_head_orbit.py --src body/video/orbit.mp4 --out video/orbit.mp4` 裁切頭部區域使用，不額外生成第 2 支影片（除非 `head_only: true` 或使用者明確授權）。
+
 先跑完 `align.py`、`measure.py`、`stills.py`。`align.py` 把頭頂放在第 106 列、脖子切口放在第 919 列，這些列號不用改。
 
 座標單位是「參考像素」：
@@ -55,5 +57,6 @@ $PY grid.py refs/left.png 540,420,720,620 .work/ear.png
 
 - 單一塊狀短髮。長髮、馬尾、光頭、鬍子都要另外寫部件。
 - `strand_relief` 把俯視圖當成 68° 高角度。新俯視圖對不上時，把 `hair.crown_strand` 設 0。
-- 臉部左右對稱。頭髮不要求對稱。
+- 臉部左右對稱。頭髮不要求對稱；若參考圖存在真實不對稱，保留它。
 - `compare.py` 的色塊取樣點在固定位置，髮型差很多時要移動。
+- 水平環繞影片不含俯仰直接證據；除 8 視圖外，交付前額外檢查左右 `30° / 60°`、輕微俯仰（`±15°`）與 `360°` 環繞接縫，並確認遠眼尾到太陽穴的留白（詳見 [斜臉與多視角診斷](craft-diagnostics.md)）。

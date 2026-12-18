@@ -21,7 +21,7 @@ description: >
 
 - **順序**：全身任務從第 0 階段開始。先讓使用者確認一張全身圖，再完成頭部建模與修正，再做完整素體，八視圖檢查通過後才製作可替換服裝。全身靜態修正完成後綁骨、做基本動作並錄影交付。定稿和參考圖照常展示指定服裝。只做頭部時，在 `studio/character.json` 設 `"head_only": true`，直接做 A、C、D、F，不產生全身圖或動作錄影。
 - **工具**：Blender 5.x 與 Cycles、Node 22.15+、Python 3.10+、bash、FFmpeg（含 libx264）與 ffprobe、Gemini API 金鑰。圖片用 Nano Banana 3，影片用 Omni Flash 1.2，評分用 Gemini Decision 2。
-- **費用**：頭部 6 張圖加一支 8 秒影片，依實際 API 用量計費。全身先生成 1 張 2K 正面圖，確認後另補 3 張與一支影片，改稿另計。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。付費與資料傳送依使用者授權範圍執行，缺少授權時先說明並取得同意。
+- **費用（省點數預設）**：全身任務預設**只生成 1 支 8 秒全身 360° 環繞影片**（`body/video/orbit.mp4`），頭部階段直接以 `crop_head_orbit.py` 從該支影片裁切共用，**不另外生成第 2 支頭部影片**（避免重複扣點；僅在使用者明確要求獨立高清頭部環繞影片，或 `head_only: true` 時才單獨生成 1 支頭部影片）。頭部參考圖預設**整合成 1 張 2K 多視圖設定圖**（`refs/head_sheet.png`，3×2 六視圖），再由 `split_head_sheet.py` 切分為 `front/left/right/back/top/bottom`，避免分開生成 6 次造成風格漂移與多餘用量。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。付費與資料傳送依使用者授權範圍執行，缺少授權時先說明並取得同意。
 - **資料**：參考圖與算圖會送到 Google。只做虛構角色；使用者拿真人照片來時，改成做虛構角色。
 - **金鑰**：只從環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 讀取，不要印出或寫進檔案。
 
@@ -53,14 +53,19 @@ python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg
 
 ## A. 頭部
 
-1. **參考圖**：取消 `SUBJECT`，依定稿編輯 `character.json` 的 `base`、各視角及影片描述，背景保持純淡藍色。執行 `node refs.js`，全身任務會把核准圖附給頭部正面生成，再以正面鎖定其餘角度。逐張檢查臉、髮型與配件，只重做不一致的角度，例如 `node refs.js right`。再跑 `$PY align.py`。
-2. **代理直接上傳並製作頭部 360° 影片**。素材可用、費用及傳送已授權後，由代理使用本機檔案完成下列步驟，不要求使用者自行進入 Google、上傳至 API、操作 Flow 或回傳影片。頭部階段保持 `SUBJECT` 未設定。先檢查 `character.json` 的 `video` 描述符合定稿及旋轉順序。
+1. **參考圖（整合成 1 張頭部設定圖）**：取消 `SUBJECT`，依定稿編輯 `character.json` 的 `base`、各視角及影片描述，背景保持純淡藍色。**預設只生成 1 張 2K 橫向 3×2 多視圖頭部設定圖 `refs/head_sheet.png`**（列序左→右、上→下固定為 `front, left, right, back, top, bottom`；若僅需水平四視圖可用 `--layout 2x2`），統一眼高、頭顱尺度、髮飾與配色，再執行：
    ```bash
-   node video.js
+   $PY split_head_sheet.py refs/head_sheet.png --layout 3x2 --out refs
+   $PY align.py
+   ```
+   逐格檢查切分後的臉、髮型與配件無裁切或混邊；必要時以 `--margin` 微調內縮比例（預設 `0.02`）。僅在使用者明確要求單獨重畫某角度時，才額外呼叫 `node refs.js <view>`。
+2. **共用 1 支 360° 影片（預設不額外生成第 2 支）**：全身任務改為先補齊全身參考圖並只生成 **1 支全身 360° 影片** `body/video/orbit.mp4`，再從該支影片裁切頭部區域共用給頭部階段，**現省 50% 影片點數**：
+   ```bash
+   $PY crop_head_orbit.py --src body/video/orbit.mp4 --out video/orbit.mp4 --top-frac 0.0 --height-frac 0.28
    $PY frames.py video/orbit.mp4 .work/head-orbit --orbit
    ```
-   - `video.js` 按正面、左側、背面、右側讀取對齊後的 PNG，交給 `media.js` 隨提示詞直接送到 Gemini Interactions API 的 Omni Flash 1.2（`gemini-omni-1.2-flash`）。請求 8 秒、720p、16:9，下載結果並保存 `video/orbit.mp4` 與 `video/orbit.json`。上、下視圖留給建模。`--check` 只做離線預檢，不算完成影片。
-   - 打開 `.work/head-orbit/orbit.jpg` 與必要的原尺寸幀，核對正面 → 鼻尖朝畫面左 → 背面 → 鼻尖朝畫面右 → 回正，無倒轉、變臉、配件換邊或裁切。通過後才進入量測。缺影片時保留進度，說明阻礙；不要自行另畫兩張斜側圖充當影片抽幀。
+   - 僅在 `head_only: true`（無全身影片）或使用者明確授權加拍獨立特寫影片時，才對頭部單獨執行 `node video.js`（或於網頁平台只生成 **1 支**）。`--check` 只做離線預檢，不算完成影片。
+   - 打開 `.work/head-orbit/orbit.jpg` 與必要的原尺寸幀，核對正面 → 鼻尖朝畫面左 → 背面 → 鼻尖朝畫面右 → 回正，並檢查有無倒轉、眨眼、變臉、配件增減/換邊、尺度漂移或裁切。出現倒轉時須切分只留可用區段，不可把經過時間比例直接換算成角度；水平環繞影片不含仰角/俯角直接證據，頭頂與下巴底面須另外參考或明標推測。若影片改動臉型，以核准原圖為優先。通過後才進入量測。缺影片時保留進度，說明阻礙；不要自行另畫兩張斜側圖充當影片抽幀。
 3. **量測與 8 視圖**：`$PY measure.py && $PY stills.py`。`stills.py` 印出側面圖的真實角度，並從影片截出左右 45°（`left45`、`right45`）；加上前、後、左、右、上、下共 8 張。**生成的「90° 側面」通常不準**，比對一律用算出的角度。
 4. **第一版**：讀 [references/new-head.md](references/new-head.md) 照清單描點，再跑 `bash round.sh 01 --no-judge`。
 5. **校正影片角度**：第一版認得出角色後：
@@ -72,7 +77,7 @@ python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg
 
 ## B. 全身建模先做素體，再做可替換服裝
 
-頭部修正完成並儲存 `head.blend` 後，照 [references/new-body.md](references/new-body.md) 做。依定稿調整其餘視角與影片描述。程式會將核准圖複製到 `body/refs/front.png`。頭部與全身皆用 `node refs.js` 補缺圖。指定角度會重畫該張並計費，全身正面則固定沿用定稿。
+頭部修正完成並儲存 `head.blend` 後，照 [references/new-body.md](references/new-body.md) 做。依定稿調整其餘視角與影片描述。程式會將核准圖複製到 `body/refs/front.png`。**整個角色流程預設只生成這 1 支全身 360° 環繞影片**（`body/video/orbit.mp4`），頭部階段直接以 `crop_head_orbit.py` 裁切共用，避免重複生成 2 支影片浪費點數。指定角度會重畫該張並計費，全身正面則固定沿用定稿。
 
 ```bash
 export SUBJECT=body
@@ -91,7 +96,7 @@ blender -b body/base.blend --python-exit-code 1 -P render.py -- body/base-views 
 
 **手部建模**。全身素體優先接入本機 `blender-hand-modeling`，依 [手掌、五指和指甲](references/hands.md) 核對模式。明確要求獨立手指時設 `arm.hand_mode=anatomical`，不得以舊手型交付。展示同角度雙手手背、掌心及側面。手背朝鏡頭時拇指向內，十片指甲的甲床與甲緣都要清楚。
 
-**B1 素體檢查**。先保存獨立的 `body/base.blend` 和素體參數快照。檢視並展示八視圖，確認頭頸、軀幹、骨盆、雙臂與手指、雙腿及鞋內足部都有實體，接縫連續、比例合理。素體採中性不透明貼身底色，保持同一 A 姿勢、尺度與原點。不可用衣物填補身體或把衣物外形當作裸露部位的輪廓。檢查通過才進入 B2。沿用定稿授權，無須另等確認。
+**B1 素體檢查**。先保存獨立的 `body/base.blend` 和素體參數快照，並以 `blender -b --factory-startup --disable-autoexec body/base.blend --python-exit-code 1 -P audit_blend.py -- --static-orbit` 驗證無非有限頂點、無效驅動程式、未打包外部路徑或靜態繞拍漂移。檢視並展示八視圖，確認頭頸、軀幹、骨盆、雙臂與手指、雙腿及鞋內足部都有實體，接縫連續、比例合理。素體採中性不透明貼身底色，保持同一 A 姿勢、尺度與原點。不可用衣物填補身體或把衣物外形當作裸露部位的輪廓。檢查通過才進入 B2。沿用定稿授權，無須另等確認。
 
 **B2 穿衣與換裝**。從已檢查的 `BASE` 副本開始，依定稿另建上衣、下裝、鞋、配件。各自獨立網格與集合，衣物改版保留原始素體。穿模先改服裝鬆量，必要時用可逆遮罩，不切掉身體、合併衣物與身體或在皮膚烘入服裝。變更體型、頭部或膚色後先重建並重檢素體。詳見 [換裝檢查](references/new-body.md)。
 
@@ -150,11 +155,11 @@ for k in same wrong; do node judge.js .work/ctl/$k .work/ctl/$k.json; done
 5. 頭部可用 `bash trial.sh A=.work/a.json B=.work/b.json` 一次比較幾組互不相關的修改。
 6. 採用最好的一組，跑 `bash round.sh NN+1`，看過並排圖與放大圖再決定保留。
 
-**保留條件**：整體分數上升、平均 IoU 沒有下降超過 0.002，而且你看圖也認為更像。整體差距小於 0.05 視為平手，以看圖為準。退步就退回，並記下原因。
+**保留條件**：整體分數上升、平均 IoU 沒有下降超過 0.002，而且問題角度、相鄰過渡角、對側與已核准正面看圖都未退步。**單一可靠視角明顯失真（如換臉感、視線失效、剪影破裂或轉動突變）不可被高均分抵消。** 整體差距小於 0.05 視為平手，以看圖為準。退步就退回，並記下原因。
 
-**停止條件**：使用者指定的輪數已到；或連續兩輪整體進步都小於 0.05；或剩下的差異需要手工雕刻。
+**停止條件**：使用者指定的輪數已到；或連續兩輪整體進步都小於 0.05；或出現明確停滯（plateau，須先記錄多種實質不同嘗試為何失敗）；或剩下的差異需要手工雕刻。
 
-分數卡住、退步或破圖時，讀 [references/lessons.md](references/lessons.md)。
+遇到斜臉、遠眼貼臉邊、灰模與著色差異、膚色分層或領口橫線時，讀 [references/craft-diagnostics.md](references/craft-diagnostics.md)；分數卡住、退步或破圖時，讀 [references/lessons.md](references/lessons.md)。
 
 ## E. 全身綁骨、基本動作與錄影
 
@@ -170,12 +175,13 @@ for k in same wrong; do node judge.js .work/ctl/$k .work/ctl/$k.json; done
 ```bash
 bash run.sh .work/tt $(seq 0 10 350 | awk '{printf "t%03d=%d ",$1,$1}')     # 全身每個角度後面加 ,俯角,距離（compare.py --shots 會印出）
 $PY side_by_side.py .work/tt compare.mp4
+blender -b --factory-startup --disable-autoexec head.blend --python-exit-code 1 -P audit_blend.py -- --static-orbit --out .work/head-audit.json
 blender -b head.blend --python-exit-code 1 -P export_glb.py -- head.glb     # 匯出後會重新匯入檢查；全身換成 body/body.blend
 ```
 
-動作交付須在對話展示 `motion.mp4`、`blender-window.mp4` 與各自抽幀圖，附 `rigged.blend`、`motion-check.json`，說明動作、長度、幀率和限制。
+交付前另核對 `30° / 60°` 過渡角、輕微俯仰（`±15°`）與 `360°` 環繞首尾接縫（loop seam），並確認未對未見角度編造相似度。動作交付須在對話展示 `motion.mp4`、`blender-window.mp4` 與各自抽幀圖，附 `rigged.blend`、`motion-check.json`，說明可動部位、實測動作、長度、幀率與未解穿插（不宣稱未測遊戲引擎相容）。
 
-全身交付須另附 `body/base.blend`、穿衣版 `body/body.blend`、集合切換方法、同角度素體與穿衣圖。重新開啟檔案做換裝檢查，並檢查 GLB 的身體和服裝網格可分別選取。
+全身交付須另附 `body/base.blend`、穿衣版 `body/body.blend`、集合切換方法、同角度素體與穿衣圖。重新開啟檔案跑 `audit_blend.py` 與換裝檢查，並檢查 GLB 的身體和服裝網格可分別選取。
 
 確認 `params.json` 與最後採用的 `rounds/NN/params.json` 相同，再回報。GLB 不含燈光，在別的檢視器中下巴陰影會不同。
 
@@ -189,8 +195,8 @@ blender -b head.blend --python-exit-code 1 -P export_glb.py -- head.glb     # �
 ```
 
 - 一定要附 `same` 與 `wrong` 的分數，只寫「2.48／4」會讓人誤會。
-- 題目、視角、燈光改過就註明前後輪不能直接比。
-- 不要把「認得出是同一角色」說成「完全相符」。
+- 最終交付分開列出：**視覺審查**（同圖/錯角、放大圖、連貫影片與接縫）、**技術檢查**（`audit_blend.py`、`check_wardrobe.py`、`check_motion.py`、`export_glb.py`）與**使用者決策**（已接受的取捨或暫停點）。
+- 題目、視角、燈光改過就註明前後輪不能直接比；不要把「認得出是同一角色」或「能打開/能匯出」說成「完全相符」。
 
 ## 例外處理
 
