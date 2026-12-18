@@ -1,0 +1,88 @@
+"""Reopen the rig, sample the skinned objects and evaluate contact and motion on every frame."""
+import json
+import hashlib
+from pathlib import Path
+import bpy
+import numpy as np
+
+sc = bpy.context.scene
+src = Path(bpy.data.filepath)
+dest = src.parent
+if not bpy.app.background or src.name != 'rigged.blend':
+    raise RuntimeError('Reopen rigged.blend in a dedicated background session.')
+with src.open('rb') as stream:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+        digest.update(chunk)
+rig = sc.objects['Motion rig']
+bones = rig.pose.bones
+assert rig.animation_data.action and len(bones) == 20
+assert (sc.frame_start, sc.frame_end, sc.render.fps, sc.render.fps_base) == (1, 192, 24, 1)
+objs = [o for o in sc.objects if o.type == 'MESH' and not o.get('stage')]
+vertices = 0
+for o in objs:
+    assert any(m.type == 'ARMATURE' and m.object == rig for m in o.modifiers), o.name
+    for v in o.data.vertices:
+        assert abs(sum(g.weight for g in v.groups) - 1) < .0021, (o.name, v.index)
+    vertices += len(o.data.vertices)
+feet = [o for o in objs if o.name in ('Shoe.L', 'Shoe.R') or o.get('rig_bone','').startswith('foot.')]
+if not feet:
+    feet = [o for o in objs if o.name == 'BaseBody']
+assert feet, 'Missing contact geometry'
+
+
+def coords(o, dg):
+    obj = o.evaluated_get(dg)
+    pts = np.empty(len(obj.data.vertices)*3, np.float32)
+    obj.data.vertices.foreach_get('co', pts)
+    mat = np.array(obj.matrix_world)
+    return pts.reshape(-1, 3) @ mat[:3, :3].T + mat[:3, 3]
+
+
+def sample(o, dg):
+    obj = o.evaluated_get(dg)
+    vs = obj.data.vertices
+    return [tuple(obj.matrix_world @ vs[i].co) for i in range(0, len(vs), max(1, len(vs)//12))]
+
+
+track, mats, slip, lowest, highest = [], [], 0, 1e6, -1e6
+for f in range(1, 193):
+    sc.frame_set(f)
+    dg = bpy.context.evaluated_depsgraph_get()
+    mats.append([tuple(bones[n].head) for n in ('hand.R', 'pelvis', 'shin.L', 'shin.R')] + [tuple(bones['head'].tail)])
+    if f == 1:
+        anchors = []
+        all_pts = [(ob, coords(ob, dg)) for ob in feet]
+        floor = min(pts[:,2].min() for _, pts in all_pts)
+        contact = set()
+        for ob, pts in all_pts:
+            at = np.flatnonzero(pts[:,2] < floor+.003)
+            if not len(at):
+                continue
+            contact.update(np.sign(pts[at,0]).tolist())
+            anchors.append((ob, at[::max(1,len(at)//64)], pts[at[::max(1,len(at)//64)]]))
+        assert {-1, 1} <= contact, 'Expected both soles to touch the same floor'
+    for ob, ids, start in anchors:
+        obj = ob.evaluated_get(dg)
+        pts = np.array([tuple(obj.matrix_world @ obj.data.vertices[int(i)].co) for i in ids])
+        slip = max(slip, np.linalg.norm(pts - start, axis=1).max())
+        lowest, highest = min(lowest, pts[:,2].min()), max(highest, pts[:,2].min())
+    track.append([v for ob in objs for v in sample(ob, dg)])
+track, mats = np.asarray(track), np.asarray(mats)
+assert np.isfinite(track).all() and np.isfinite(mats).all()
+def delta(a, b):
+    return float(np.max(np.linalg.norm(a-b, axis=-1)))
+metrics = dict(file=src.name, sha256=digest.hexdigest(), bones=len(bones), meshes=len(objs), vertices=vertices, frames=len(track),
+               slip_mm=round(1000*float(slip), 4), min_z_mm=round(1000*float(lowest), 3),
+               max_z_mm=round(1000*float(highest), 3), loop_error_mm=round(1000*delta(track[0],track[-1]),4),
+               wrist_rise_m=float(np.ptp(mats[:,0,2])), pelvis_drop_m=float(np.ptp(mats[:,1,2])),
+               nod_m=delta(mats[26:56,4],mats[0,4]), peak_step_m=delta(track[1:],track[:-1]),
+               mesh_travel_m=delta(track,track[0]))
+passed = (slip < .001 and abs(lowest)<.006 and abs(highest)<.006 and metrics['loop_error_mm'] < 1 and
+          metrics['wrist_rise_m'] > .15 and metrics['pelvis_drop_m'] > .035 and metrics['nod_m'] > .02 and
+          metrics['mesh_travel_m'] > .12 and metrics['peak_step_m'] < .12)
+metrics['status'] = 'PASS' if passed else 'FAIL'
+print(metrics, flush=True)
+(dest/'motion-check.json').write_text(json.dumps(metrics,indent=2), encoding='utf8')
+if not passed:
+    raise ValueError('Inspect contact, movement and loop closure before recording.')

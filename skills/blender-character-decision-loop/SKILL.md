@@ -6,7 +6,8 @@ description: >
   and Gemini Decision 2 scores to refine the model. Build and inspect a complete reusable base body before separate clothing.
   Use when the user wants a Blender head, bust or full-body character from generated references, an orbit video turned into
   a model, or a score-and-fix loop with Gemini Decision 2. 中文: Blender 頭部建模, 全身建模, 八視圖, 45 度參考圖, 360 環繞影片,
-  抽幀建模, 五官放大對照, 打燈對照, Decision 2 評分修正. Do NOT use for real people's likenesses, props, rigging or animation,
+  抽幀建模, 五官放大對照, 打燈對照, Decision 2 評分修正. 全身綁骨、基本動作、Blender 視窗錄影交付。
+  Rig the full body, animate a basic movement test and capture the Blender window. Do NOT use for real people's likenesses, props,
   existing orthographic sheets without Gemini (ortho-reference-blockout), sculpting advice, or one-click image-to-3D.
 ---
 
@@ -18,8 +19,8 @@ description: >
 
 ## 開始前
 
-- **順序**：全身任務從第 0 階段開始。先讓使用者確認一張全身圖，再完成頭部建模與修正，再做完整素體，八視圖檢查通過後才製作可替換服裝。定稿和參考圖照常展示指定服裝。只做頭部時，在 `studio/character.json` 設 `"head_only": true`，直接做 A、C、D、E，不產生全身圖。
-- **工具**：Blender 5.x 與 Cycles、Node 22.15+、Python 3.10+、bash、FFmpeg、Gemini API 金鑰。圖片用 Nano Banana 3，影片用 Omni Flash 1.2，評分用 Gemini Decision 2。
+- **順序**：全身任務從第 0 階段開始。先讓使用者確認一張全身圖，再完成頭部建模與修正，再做完整素體，八視圖檢查通過後才製作可替換服裝。全身靜態修正完成後綁骨、做基本動作並錄影交付。定稿和參考圖照常展示指定服裝。只做頭部時，在 `studio/character.json` 設 `"head_only": true`，直接做 A、C、D、F，不產生全身圖或動作錄影。
+- **工具**：Blender 5.x 與 Cycles、Node 22.15+、Python 3.10+、bash、FFmpeg（含 libx264）與 ffprobe、Gemini API 金鑰。圖片用 Nano Banana 3，影片用 Omni Flash 1.2，評分用 Gemini Decision 2。
 - **費用**：頭部 6 張圖加一支 8 秒影片，依實際 API 用量計費。全身先生成 1 張 2K 正面圖，確認後另補 3 張與一支影片，改稿另計。評審每輪約 11 萬（頭）或 6 萬（全身）input tokens。付費與資料傳送依使用者授權範圍執行，缺少授權時先說明並取得同意。
 - **資料**：參考圖與算圖會送到 Google。只做虛構角色；使用者拿真人照片來時，改成做虛構角色。
 - **金鑰**：只從環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 讀取，不要印出或寫進檔案。
@@ -153,13 +154,23 @@ for k in same wrong; do node judge.js .work/ctl/$k .work/ctl/$k.json; done
 
 分數卡住、退步或破圖時，讀 [references/lessons.md](references/lessons.md)。
 
-## E. 交付
+## E. 全身綁骨、基本動作與錄影
+
+全身任務預設執行本節，使用者只要靜態檔時略過。若這次只要求在已有模型上綁骨或錄影，直接接續可用的模型，不重跑定稿或付費生成。
+
+1. 閱讀 [綁骨與動作錄影](references/motion.md)，以靜態模型副本執行 `rig_motion.py`，保留可換裝集合。檢查關節位置、權重、鞋、衣服與配件是否跟隨骨架。既有綁定先另存保護。
+2. 建立可編輯的呼吸待機、點頭、右手揮手和屈膝回正。重新開啟 `rigged.blend`，跑 `check_motion.py`，複查換裝與關鍵影格。測試用人偶只能標示為示範，不可冒充使用者的角色。
+3. 使用 `record_motion.py` 產出乾淨算圖，再於本案獨立 Blender 視窗逐幀錄影。用 `encode_motion.py` 分別編碼及解碼驗證。缺少任何一支影片時，說明原因與未完成範圍。
+
+## F. 交付
 
 ```bash
 bash run.sh .work/tt $(seq 0 10 350 | awk '{printf "t%03d=%d ",$1,$1}')     # 全身每個角度後面加 ,俯角,距離（compare.py --shots 會印出）
 $PY side_by_side.py .work/tt compare.mp4
 blender -b head.blend --python-exit-code 1 -P export_glb.py -- head.glb     # 匯出後會重新匯入檢查；全身換成 body/body.blend
 ```
+
+動作交付須在對話展示 `motion.mp4`、`blender-window.mp4` 與各自抽幀圖，附 `rigged.blend`、`motion-check.json`，說明動作、長度、幀率和限制。
 
 全身交付須另附 `body/base.blend`、穿衣版 `body/body.blend`、集合切換方法、同角度素體與穿衣圖。重新開啟檔案做換裝檢查，並檢查 GLB 的身體和服裝網格可分別選取。
 

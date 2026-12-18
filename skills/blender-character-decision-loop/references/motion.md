@@ -1,0 +1,44 @@
+# 全身骨架、動作測試與視窗錄影
+
+## 適用條件
+
+使用已完成的全身靜態副本。已有合適專案時直接接續，無須為綁骨重做參考圖、呼叫 Google 或再次計費。以下指令從 `studio/` 執行，需 Blender 5.x、Python 環境中的 Pillow，以及 PATH 上的 ffmpeg（含 libx264）和 ffprobe。預設輸入為 `body/body.blend`，自訂角色請換成實際路徑。每次改版使用新資料夾。
+
+- 自動綁定支援範本的對稱 A 姿、短袖、長褲、雙鞋。角色看向 -Y，左手在 +X，地面為 Z=0，單位公尺。依 `body/params.json` 和 `body/view.json` 取得關節，骨盆、脊柱、胸、頸、頭與左右鎖骨、上臂、前臂、手、大腿、小腿、腳共用同一骨架。20 骨含不變形的 root。手指跟隨手掌。
+- 不同體型可加 `--joints landmarks.json`，每個值為世界座標 [x,y,z]。中央點用 neck、crown，角色左側用 hip、knee、ankle、toe、shoulder、elbow、wrist、hand。hand 指掌骨末端，右側鏡射。必須對照正面和側面確認肩肘、腕、髖、膝及踝的位置。
+- 自訂剛性零件以物件字串屬性 `rig_bone` 指定骨名，例如 head、chest、pelvis、forearm.R、hand.R、foot.L。非角色布景另設布林屬性 `stage`。裙襬、長髮、長袖、盔甲和描線需分別處理。軟性衣物應從素體轉移或另外繪製權重，在 `rig_motion.py` 的 bind 中加入規則，逐件檢查，不能把整套衣服鎖到單一骨頭。
+- 保留 BASE 等集合。缺乏對應、既有骨架、形態鍵、已存在權重或共用網格時先檢查原檔，在獨立工作副本調整。不得清除既有骨架或動畫來強行通過。綁定為測試用變形骨架及關鍵幀，尚未提供手指控制器、臉部表情或布料物理。
+
+## 建立並驗證
+
+```bash
+take=body/motion-01
+blender -b body/body.blend --python-exit-code 1 -P rig_motion.py -- --out "$take"
+blender -b "$take/rigged.blend" --python-exit-code 1 -P check_motion.py
+blender -b "$take/rigged.blend" --python-exit-code 1 -P check_wardrobe.py
+blender -b "$take/rigged.blend" --python-exit-code 1 -P record_motion.py -- --preview
+```
+
+每行成功才繼續。換裝檢查只套用在有換裝集合的專案。保留所有靜態交付檔，動作另存為一條可編輯的 Action，時間軸有分段標記。預設 24 fps 共 192 幀，8 秒無聲。
+
+| 幀 | 動作 | 看圖檢查 |
+|---|---|---|
+| 1–26 | 呼吸待機 | 肩胸微動，重心穩定 |
+| 27–58 | 點頭、回正 | 頸部接縫、下巴和衣領 |
+| 59–144 | 右手抬起、揮手、放下 | 手掌方向、手臉間距、腋下和袖口，衣襬不可被手臂帶走 |
+| 145–192 | 屈膝、站直、回到起始姿勢 | 髖膝彎曲、鞋底貼地、服裝穿模與循環接點 |
+
+檢查 `motion-check.json`，需有雙腳接地、接觸點漂移與首尾網格取樣誤差各小於 1 mm。檢視 clean-preview 中的關鍵幀並展示。對照素體與穿衣版本，在肩、胯、手和鞋處檢查連續幀。量測通過不代表完全沒有穿模。失敗要修關節、動作或頂點權重後重測。需要看側面時另用新目錄加 `--azimuth 90`。
+
+## 只錄製本案的 Blender 視窗
+
+```bash
+blender -b "$take/rigged.blend" --python-exit-code 1 -P record_motion.py
+"$PY" encode_motion.py "$take" clean
+blender --factory-startup -p 40 60 1280 800 --disable-autoexec "$take/rigged.blend" --python-exit-code 1 -P record_motion.py -- --window
+"$PY" encode_motion.py "$take" window
+```
+
+視窗錄製需要桌面。只在剛啟動的獨立 Blender 執行個體使用 `--window`，它會擷取目前 Blender 視窗的每一幀，完成後退出該執行個體。先確認畫面不含私人資訊。若有未儲存修改或使用者接手，保留視窗並報告。不能截取桌面、其他應用或使用者原本開啟的工作。若環境只能背景算圖，繼續交付能驗證的部分，明列缺少視窗錄影。
+
+分別交付 `motion.mp4`（乾淨的 Workbench 動作算圖）和 `blender-window.mp4`（有骨架、介面和幀號的逐格視窗錄影）。保留原始 PNG，不覆寫同名輸出。核對每支成片可完整解碼，查看頭尾、動作交界和關節最大彎曲處，驗證取景、可讀性、動作連續及無意外閃爍。貼出兩支 MP4、對應 JPG 抽幀圖、`rigged.blend` 和檢查結果。靜態 GLB 與參考圖環繞影片分開標示，不可當作綁骨動作影片。

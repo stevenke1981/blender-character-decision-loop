@@ -19,8 +19,11 @@
 3. 在 Blender 先建含手腳的完整素體，保存 `body/base.blend`，確認八視圖後才分件製作衣服、鞋和配件。穿衣版另存 `body/body.blend`，可在 Outliner 切換集合，並以穿脫測試檢查換裝。
 4. 從參考圖反推燈光，打燈算圖後才對照。另算一組灰模，分辨差異來自造型還是顏色。
 5. 整體與各部位放大並排，由 **Gemini Decision 2** 逐項評分；代理看圖修正，再跑下一輪。
+6. 全身模型保留靜態原檔，再建立 20 骨骨架和可編輯的待機、點頭、揮手及屈膝動作。交付一支乾淨動作影片和一支可看見骨架的 Blender 視窗逐格錄影。
 
 ![下巴放大對照：參考、模型、疊上參考輪廓、灰模](docs/media/closeup-jaw.jpg)
+
+詳細指令見 [全身綁骨與錄影](skills/blender-character-decision-loop/references/motion.md)。使用現有模型做測試不需要呼叫 Gemini。錄影預設 8 秒、24 fps、無聲，另有模型、接地量測與成片抽幀圖。視窗錄影需要可用的 Blender 桌面環境。
 
 ## 安裝
 
@@ -32,7 +35,7 @@ python install.py ~/.claude/skills      # Codex 等工具改成自己的技能�
 
 之後直接說「用 8 視圖做一個 Blender 全身角色，並用 Decision 2 修正」，或以 `/blender-character-decision-loop` 指定。
 
-需要 Blender 5.x（建議有 GPU）、Node 22.15+、Python 3.10+、bash、ffmpeg，以及環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY`。產生參考圖、影片與評審都會計費，參考圖與算圖會送到 Google。
+需要 Blender 5.x（建議有 GPU）、Node 22.15+、Python 3.10+、bash、ffmpeg、ffprobe，以及環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY`。產生參考圖、影片與評審都會計費，參考圖與算圖會送到 Google。
 
 ## 範例的分數
 
@@ -51,7 +54,7 @@ Decision 2 分數是 0–4。同一張圖跟自己比約 3.7，這才是實際�
 
 - 範本是成人、塊狀短髮、短袖上衣、長褲、包鞋。裙子、長髮、鬍子、配件要另外寫建模程式。
 - 全身最弱的是鞋帶（0.84）、拇指（1.13）與褲子皺褶（1.49）；頭部最弱的是耳垂（1.61）與鼻孔（1.69）。
-- 沒有骨架，也沒有重新拓樸。頭部約 56 萬個三角面，全身約 119 萬個，適合靜態展示或當雕刻底稿。
+- 原始範例沒有骨架或重新拓樸。新增的測試骨架支援範本體型，不含手指控制器與臉部綁定。頭部約 56 萬個三角面，全身約 119 萬個，適合靜態展示或當雕刻底稿。
 - GLB 不含燈光，換檢視器後陰影會不同。
 - 換角色要重新描點，`params.json` 是範例角色的數值。清單：[頭部](skills/blender-character-decision-loop/references/new-head.md)、[全身](skills/blender-character-decision-loop/references/new-body.md)。
 - 不要用在真人肖像。
