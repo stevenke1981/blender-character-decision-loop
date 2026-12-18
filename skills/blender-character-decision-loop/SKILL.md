@@ -44,7 +44,13 @@ python <技能資料夾>/scripts/new_project.py <新資料夾> [--ffmpeg <ffmpeg
 ## A. 頭部
 
 1. **參考圖**：取消 `SUBJECT`，依定稿編輯 `character.json` 的 `base`、各視角及影片描述，背景保持純淡藍色。執行 `node refs.js`，全身任務會把核准圖附給頭部正面生成，再以正面鎖定其餘角度。逐張檢查臉、髮型與配件，只重做不一致的角度，例如 `node refs.js right`。再跑 `$PY align.py`。
-2. **影片**：`node video.js`，抽幾幀看（`$PY frames.py video/orbit.mp4 .work/f 0 40 80 120 160 200 239`），確認轉滿一圈、方向固定、臉沒有變形。
+2. **代理直接上傳並製作頭部 360° 影片**。素材可用、費用及傳送已授權後，由代理使用本機檔案完成下列步驟，不要求使用者自行進入 Google、上傳至 API、操作 Flow 或回傳影片。頭部階段保持 `SUBJECT` 未設定。先檢查 `character.json` 的 `video` 描述符合定稿及旋轉順序。
+   ```bash
+   node video.js
+   $PY frames.py video/orbit.mp4 .work/head-orbit --orbit
+   ```
+   - `video.js` 按正面、左側、背面、右側讀取對齊後的 PNG，交給 `media.js` 隨提示詞直接送到 Gemini Interactions API 的 Omni Flash 1.2（`gemini-omni-1.2-flash`）。請求 10 秒、720p、16:9，下載結果並保存 `video/orbit.mp4` 與 `video/orbit.json`。上、下視圖留給建模。`--check` 只做離線預檢，不算完成影片。
+   - 打開 `.work/head-orbit/orbit.jpg` 與必要的原尺寸幀，核對正面 → 鼻尖朝畫面左 → 背面 → 鼻尖朝畫面右 → 回正，無倒轉、變臉、配件換邊或裁切。通過後才進入量測。缺影片時保留進度，說明阻礙；不要自行另畫兩張斜側圖充當影片抽幀。
 3. **量測與 8 視圖**：`$PY measure.py && $PY stills.py`。`stills.py` 印出側面圖的真實角度，並從影片截出左右 45°（`left45`、`right45`）；加上前、後、左、右、上、下共 8 張。**生成的「90° 側面」通常不準**，比對一律用算出的角度。
 4. **第一版**：讀 [references/new-head.md](references/new-head.md) 照清單描點，再跑 `bash round.sh 01 --no-judge`。
 5. **校正影片角度**：第一版認得出角色後：
@@ -63,6 +69,7 @@ export SUBJECT=body
 node refs.js                                    # 首次補左、右、背面，檢查四張與定稿一致
 $PY align.py                                    # 對齊工作副本，保留定稿原圖
 node video.js                                   # 確認旋轉一圈、方向固定、姿勢不變
+$PY frames.py body/video/orbit.mp4 .work/body-orbit --orbit
 $PY measure_body.py                             # 求影片鏡頭的俯角與透視，用剪影切出立體外殼
 $PY stills.py                                   # 8 視圖：前後左右與四個 45°，並檢查姿勢是否一致
 $PY sections.py                                 # 讀出軀幹、腿、鞋的截面
@@ -154,7 +161,8 @@ blender -b head.blend --python-exit-code 1 -P export_glb.py -- head.glb     # �
 | 狀況 | 處理 |
 |---|---|
 | 沒有金鑰或不想付費 | 已有素材時用 `--no-judge` 跑 IoU 與並排圖，說明沒有評審分數 |
-| 影片沒轉滿一圈或變形 | 重新產生一次；仍失敗就回報，不要硬量 |
+| 重啟或中斷 | 同名且輸入和影片雜湊相同時沿用。看見 `.pending.json` 或缺少收據時先核對服務端狀態及用量，避免重複送件。 |
+| 影片沒轉滿一圈或變形 | 在授權範圍內以 `node video.js retry` 重做一次，抽幀複查。通過才備份舊的 MP4 和 JSON，將新的一對改名為 `orbit.mp4` 和 `orbit.json`。仍失敗就回報，不要硬量。 |
 | 模型名稱回傳 404 | 名稱在 `media.js` 與 `src/google.js`，查官方文件後更新 |
 | `HTTP`、`QUOTA` 錯誤 | `judge.js` 已重試兩次；仍失敗就停下回報 |
 | 沒有 GPU | Cycles 自動改用 CPU，會很慢；調低 `render.py` 的取樣數 |

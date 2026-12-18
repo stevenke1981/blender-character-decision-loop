@@ -23,5 +23,15 @@ if __name__ == '__main__':
     clip = decode(video)
     print(clip.shape)
     Path(out).mkdir(parents=True, exist_ok=True)
+    if index == ['--orbit']:
+        if len(clip) < 9: sys.exit('Too few frames for orbit inspection.')
+        index = np.linspace(0, len(clip)-1, 9).round().astype(int)
+        sheet = Image.new('RGB', (3*384, 3*216))
+        for j, i in enumerate(index):
+            thumb = Image.fromarray(clip[i])
+            thumb.thumbnail((384, 216))
+            sheet.paste(thumb, ((j%3)*384, (j//3)*216))
+        sheet.save(Path(out) / 'orbit.jpg', quality=95)
+        print('Inspect rotation, identity, and first/last frames:', index.tolist())
     for i in map(int, index):
         Image.fromarray(clip[i]).save(Path(out) / f'f{i:03d}.png')
