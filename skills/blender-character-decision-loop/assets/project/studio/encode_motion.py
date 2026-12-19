@@ -13,7 +13,10 @@ opt = ap.parse_args()
 folder = opt.directory / opt.source
 out = opt.directory / {'clean':'motion', 'window':'blender-window', 'hands':'hands'}[opt.source]
 paths = [folder / f'{i:04}.png' for i in range(1,193)]
-if sorted(folder.glob('*.png')) != paths:
+if opt.source == 'window':
+    from window_frames import verify
+    verify(folder)
+elif sorted(folder.glob('*.png')) != paths:
     raise ValueError('Expected exactly frames 0001 through 0192. Inspect missing or extra frames.')
 with Image.open(paths[0]) as first:
     size = first.size

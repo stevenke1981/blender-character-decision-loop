@@ -12,6 +12,9 @@ from mathutils import Vector
 ap = argparse.ArgumentParser()
 ap.add_argument('--window', action='store_true', help='Dedicated disposable Blender process only. Quits after capture.')
 ap.add_argument('--hands', action='store_true', help='Both skinned hands, wrist-local inspection camera')
+ap.add_argument('--redraw', action='store_true', help='Force a synchronous swap in the retry window')
+ap.add_argument('--retry', action='store_true', help='Use a separate directory for a second capture')
+ap.add_argument('--hem-preview', action='store_true')
 ap.add_argument('--preview', action='store_true')
 ap.add_argument('--azimuth', type=float, default=12)
 args = ap.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
@@ -31,9 +34,17 @@ if bpy.app.background == args.window:
 if args.hands and (args.window or len(report.get('hands', {})) != 2):
     raise ValueError('Use --hands in background mode with a verified articulated pair.')
 folder = root / ('window' if args.window else 'hands' if args.hands else 'clean')
+if args.hem_preview:
+    if args.window or args.hands or args.preview:
+        raise ValueError('Use --hem-preview alone')
+    folder = root/'hem-preview'
+if args.retry:
+    if not args.window:
+        raise ValueError('Retry applies to the window only')
+    folder = root/'retry'/'window'
 if args.preview:
     folder = folder.with_name(folder.name + '-preview')
-folder.mkdir(exist_ok=False)
+folder.mkdir(parents=True, exist_ok=False)
 scene = bpy.context.scene
 scene.render.image_settings.file_format = 'PNG'
 scene.render.image_settings.color_mode = 'RGB'
@@ -41,8 +52,10 @@ scene.render.image_settings.compression = 15
 scene.render.resolution_percentage = 100
 scene.view_settings.view_transform = 'Standard'
 scene.render.film_transparent = False
-rig = scene.objects['Motion rig']
-H = rig.data.bones['head'].tail_local.z
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import motion_rig
+rig = motion_rig.unique_rig(scene)
+H = motion_rig.roles(rig)['head'].tail_local.z
 center = Vector((0, 0, H*.52))
 a = math.radians(args.azimuth)
 offset = Vector((math.sin(a), -math.cos(a), .135))
@@ -93,7 +106,7 @@ def inspect_hands(cam):
         phase = min(1., max(0., min(f-58, 192-f)/54))
         angle = math.radians(12 + 168 * phase**2 * (3-2*phase))
         for source, copy, side, basis, i in pairs:
-            pb = rig.pose.bones['hand'+side]
+            pb = motion_rig.roles(rig,True)['hand'+side]
             matrix = rig.matrix_world @ pb.matrix @ pb.bone.matrix_local.inverted()
             view = Matrix.Translation(((i-.5)*215*size, 0, 0))
             view @= Matrix.Rotation(angle * (2*i-1), 4, 'Y')
@@ -130,8 +143,24 @@ def render():
     if args.hands:
         return inspect_hands(cam)
     for o in scene.objects:
-        if o.name.startswith('Ink | '):
+        if o.name.startswith('Ink | ') or o.get('stage'):
             o.hide_render = True
+    if args.hem_preview:
+        hem = json.loads((root/'binding.json').read_text(encoding='utf8'))['hem']
+        keys = [scene.objects[n].data.shape_keys.key_blocks[k] for n,k in hem.get('keys',{}).items()]
+        cam.data.ortho_scale = H*.76
+        target = Vector((0,-H*.035,H*.46))
+        for name, direction in [('front',Vector((0,-1,0))), ('side',Vector((1,0,0)))]:
+            cam.location = target + direction * H * 3
+            cam.rotation_euler = (-direction).to_track_quat('-Z','Y').to_euler()
+            for phase in (['before','after'] if keys else ['current']):
+                for key in keys:
+                    key.mute = phase == 'before'
+                for f in (148,149,162,163,174,175):
+                    scene.frame_set(f)
+                    scene.render.filepath = str(folder / f'{name}-{f:04}-{phase}.png')
+                    bpy.ops.render.render(write_still=True)
+        return
     for r, z, c in [(.49,-.026,(.092,.168,.215)), (.484,-.017,(.29,.58,.60)), (.48,-.004,(.55,.69,.73))]:
         bpy.ops.mesh.primitive_cylinder_add(vertices=128,radius=H*r,depth=.008*H,location=(0,0,H*z))
         ob=bpy.context.object
@@ -154,6 +183,9 @@ def window_capture():
     space.region_3d.view_rotation = rot
     space.region_3d.view_location = center
     space.region_3d.view_distance = H * 1.02 * max(1.2, area.width/area.height)
+    for ob in scene.objects:
+        if ob.get('stage'):
+            ob.hide_set(True)
     shade(space.shading)
     space.overlay.show_overlays = True
     space.overlay.show_relationship_lines = False
@@ -166,12 +198,19 @@ def window_capture():
     bpy.context.view_layer.objects.active = rig
     it = iter(frames)
     scene.frame_set(next(it))
+    def pause():
+        (folder.parent/'window-paused.txt').write_text(
+            'Session changed. Capture stopped and window left open.', encoding='utf8')
+        print('Capture paused. Session changed. Preserving window.', flush=True)
+
     def tick():
         try:
             if bpy.data.is_dirty or win.screen != screen or win.scene != scene or Path(bpy.data.filepath) != src:
-                print('Capture paused. Session changed. Preserving window.', flush=True)
+                pause()
                 return None
             with bpy.context.temp_override(window=win, screen=screen, area=area):
+                if args.redraw:
+                    bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
                 result = bpy.ops.screen.screenshot(filepath=str(folder/f'{scene.frame_current:04}.png'))
                 if 'FINISHED' not in result:
                     raise RuntimeError('Screenshot failed')
@@ -182,10 +221,12 @@ def window_capture():
             scene.frame_set(f)
             for v in screen.areas:
                 v.tag_redraw()
-            return .075
+            return .18 if args.redraw else .075
         except Exception:
             traceback.print_exc()
-            if not bpy.data.is_dirty:
+            if bpy.data.is_dirty or win.screen != screen or win.scene != scene or Path(bpy.data.filepath) != src:
+                pause()
+            else:
                 bpy.ops.wm.quit_blender()
             return None
     bpy.app.timers.register(tick, first_interval=.8)

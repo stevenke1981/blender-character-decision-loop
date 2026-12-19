@@ -25,6 +25,8 @@
 
 本機並列安裝 `blender-hand-modeling` v2.2 後，新專案會接入雙手網格、甲床、甲緣和指骨，從 20 骨擴充至 58 骨。可用 `--hand-skill` 指定來源目錄。手部模組需另備，詳見 [五指建模、輕握與近拍](skills/blender-character-decision-loop/references/hands.md)。
 
+在新版 `studio/` 執行 `python auto_motion.py "body/body.blend" --out body/motion-01`，可沿用相容骨架、自動修正屈膝衣襬、驗證靜態蒙皮 GLB，並在視窗幀號或選單錯位時重錄一次。以 `--check-only` 略過錄影。在具備 Pillow、NumPy 的專案環境從儲存庫根目錄執行 `python -B test/test_motion_auto.py`，可離線測試幀號、選單和重錄判斷。
+
 詳細指令見 [全身綁骨與錄影](skills/blender-character-decision-loop/references/motion.md)。使用現有模型做測試不需要呼叫 Gemini。錄影預設 8 秒、24 fps、無聲，另有模型、接地量測與成片抽幀圖。視窗錄影需要可用的 Blender 桌面環境。
 
 ## 安裝

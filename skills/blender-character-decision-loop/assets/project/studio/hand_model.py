@@ -1,12 +1,13 @@
 """Bridge to a verified local blender-hand-modeling module. No network or standalone generator."""
 import hashlib
+import os
 import json
 import types
 from functools import lru_cache
 from pathlib import Path
 
 SOURCE = '9db6e80e8b1de39db8c62199e2050f8c3a10c3da3199704391e2499e2c9a6337'
-LOCAL = Path(__file__).resolve().with_name('_hand_anatomy.py')
+LOCAL = Path(os.environ.get('BLENDER_HAND_MODULE') or Path(__file__).resolve().with_name('_hand_anatomy.py'))
 SIDES = ('.L', '.R')
 DIGITS = ('Index', 'Middle', 'Ring', 'Little', 'Thumb')
 
@@ -344,7 +345,8 @@ class HandCheck:
             self.stats['max_wrist_gap_mm'] = max(self.stats['max_wrist_gap_mm'], gap*1000)
         if module().collisions(mesh):
             self.stats['intersection_frames'].append(f)
-        palm = self.rig.matrix_world @ self.rig.pose.bones['hand'+self.tag].matrix
+        name = json.loads(self.rig.get('motion_roles', '{}')).get('hand'+self.tag, 'hand'+self.tag)
+        palm = self.rig.matrix_world @ self.rig.pose.bones[name].matrix
         local = palm.inverted() @ ev.matrix_world
         for name, i in self.tips.items():
             tip = local @ mesh.vertices[i].co

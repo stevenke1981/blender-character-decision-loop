@@ -19,8 +19,9 @@ with src.open('rb') as stream:
     digest = hashlib.sha256()
     for chunk in iter(lambda: stream.read(1024 * 1024), b''):
         digest.update(chunk)
-rig = sc.objects['Motion rig']
-bones = rig.pose.bones
+import motion_rig
+rig = motion_rig.unique_rig(sc)
+bones = motion_rig.roles(rig, True)
 hands = hand_model.pair(sc.objects)
 checks = [hand_model.HandCheck(o, rig) for o in hands]
 options = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
@@ -31,12 +32,13 @@ objs = [o for o in sc.objects if o.type == 'MESH' and not o.get('stage')]
 vertices = 0
 for o in objs:
     assert any(m.type == 'ARMATURE' and m.object == rig for m in o.modifiers), o.name
+    deform = {g.index for g in o.vertex_groups
+              if g.name in rig.data.bones and rig.data.bones[g.name].use_deform}
     for v in o.data.vertices:
-        assert abs(sum(g.weight for g in v.groups) - 1) < .0021, (o.name, v.index)
+        total = sum(g.weight for g in v.groups if g.group in deform)
+        assert abs(total-1) < .0021, (o.name, v.index)
     vertices += len(o.data.vertices)
-feet = [o for o in objs if o.name in ('Shoe.L', 'Shoe.R') or o.get('rig_bone','').startswith('foot.')]
-if not feet:
-    feet = [o for o in objs if o.name == 'BaseBody']
+feet = motion_rig.contacts(objs, rig)
 assert feet, 'Missing contact geometry'
 
 
@@ -121,12 +123,21 @@ passed = (slip < .001 and abs(lowest)<.006 and abs(highest)<.006 and metrics['lo
           metrics['wrist_rise_m'] > .15 and metrics['pelvis_drop_m'] > .035 and metrics['nod_m'] > .02 and
           metrics['mesh_travel_m'] > .12 and metrics['peak_step_m'] < .12)
 metrics['wrists'] = wrists
+metrics['contact_meshes'] = [o.name for o in feet]
 # Limits for this 24 fps wave test, not anatomical limits on other actions.
 passed = passed and all(w['roll_deg'] < 8 and w['bend_deg'] < 12 and
                         w['wrist_step_deg'] < 3 and w['forearm_step_deg'] < 15 for w in wrists.values())
 metrics['hands'] = {c.tag: c.stats for c in checks}
 metrics['allow_hidden_nails'] = allow_hidden
 passed = passed and all(c.passed(allow_hidden) for c in checks)
+import hem_motion
+cloth, legs = hem_motion.layers(objs)
+if cloth:
+    hem = json.loads((dest/'binding.json').read_text(encoding='utf8'))['hem']
+    lining = {sc.objects[n] for n in hem['lining']}
+    outer, inner = hem_motion.crossings(sc, cloth, legs, lining, [1,*range(143,193)])
+    metrics['hem'] = dict(outer=outer, lining=inner, lining_review=any(inner.values()))
+    passed = passed and bool(legs) and not any(outer.values())
 metrics['status'] = 'PASS' if passed else 'FAIL'
 print(metrics, flush=True)
 (dest/'motion-check.json').write_text(json.dumps(metrics,indent=2), encoding='utf8')

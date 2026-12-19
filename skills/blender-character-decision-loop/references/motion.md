@@ -2,14 +2,29 @@
 
 ## 適用條件
 
-使用已完成的全身靜態副本。已有合適專案時直接接續，無須為綁骨重做參考圖、呼叫 Google 或再次計費。以下指令從 `studio/` 執行，需 Blender 5.x、Python 環境中的 Pillow，以及 PATH 上的 ffmpeg（含 libx264）和 ffprobe。預設輸入為 `body/body.blend`，自訂角色請換成實際路徑。每次改版使用新資料夾。
+使用已完成的全身靜態副本。已有合適專案時直接接續，無須為綁骨重做參考圖、呼叫 Google 或再次計費。以下指令從 `studio/` 執行，需 Blender 5.x、Python 環境中的 Pillow、NumPy，以及 PATH 上的 ffmpeg（含 libx264）和 ffprobe。預設輸入為 `body/body.blend`，自訂角色請換成實際路徑。每次改版使用新資料夾。
 
 - 自動綁定支援範本的對稱 A 姿、短袖、長褲、雙鞋。角色看向 -Y，左手在 +X，地面為 Z=0，單位公尺。依 `body/params.json` 和 `body/view.json` 取得關節，骨盆、脊柱、胸、頸、頭與左右鎖骨、上臂、前臂、手、大腿、小腿、腳共用同一骨架。基本 20 骨含不變形的 root。接入 [本機手部技能](hands.md) 後每側增加 19 骨，全身共 58 骨。舊版一體式手指跟隨手掌。
 - 不同體型可加 `--joints landmarks.json`，每個值為世界座標 [x,y,z]。中央點用 neck、crown，角色左側用 hip、knee、ankle、toe、shoulder、elbow、wrist、hand。hand 指掌骨末端，右側鏡射。必須對照正面和側面確認肩肘、腕、髖、膝及踝的位置。
 - 自訂剛性零件以物件字串屬性 `rig_bone` 指定骨名，例如 head、chest、pelvis、forearm.R、hand.R、foot.L。非角色布景另設布林屬性 `stage`。裙襬、長髮、長袖、盔甲和描線需分別處理。軟性衣物應從素體轉移或另外繪製權重，在 `rig_motion.py` 的 bind 中加入規則，逐件檢查，不能把整套衣服鎖到單一骨頭。
 - 保留 BASE 等集合。缺乏對應、既有骨架、形態鍵、已存在權重或共用網格時先檢查原檔，在獨立工作副本調整。不得清除既有骨架或動畫來強行通過。綁定為測試用變形骨架及關鍵幀，可直接編輯獨立指骨，尚未提供手指 IK 控制器、臉部表情或布料物理。
 
-## 建立並驗證
+## 預設一鍵執行
+
+用新版技能的 `assets/project/studio/` 或由它新建的 `studio/`，把 `$PY` 設為專案 Python。已綁定的舊專案直接傳入原始模型路徑，無須複製新腳本到舊專案。先確認本案 Blender 版面沒有私人資訊，桌面錄影只擷取新開的專用視窗。
+
+```bash
+"$PY" auto_motion.py "body/body.blend" --out "body/motion-01"
+```
+
+- `--check-only` 跑完模型、動作、換裝與 GLB 驗證即停。無桌面用 `--no-window`，輸出背景影片並註明缺視窗錄影。指定執行檔可加 `--blender PATH`。獨立手指優先使用專案已驗證的模組或同層手部技能，亦可加 `--hand-skill PATH` 指向 `blender-hand-modeling` 資料夾。
+- `motion_rig.py` 支援上列 20 或 58 骨的單一 FK 骨架，要求世界原點、單位變換、相同父子結構、有效蒙皮、無約束、骨架驅動或啟用中的 NLA。用 `--map roles.json` 指定不同的身體骨名，例如 `{"pelvis":"Hip","foot.L":"Left shoe"}`，指骨沿用手部模組命名。用足骨權重及高度找鞋底。保留舊動作資料塊，新增獨立測試 Action。未綁定的範本才接受 `--joints`。不支援任意 Rigify、IK 或自動推測陌生骨架。
+- `hem_motion.py` 辨識 Coat tail、Coat seam、Black piping、Rear vent、Hem edge、Knife pleats、Skirt、Dress hem 與 BaseBody、Wine tights、Trousers。自訂物件請設字串屬性 `motion_layer` 為 `hem`（含飾線）、`leg`、`lining` 或 `ignore`。無對應衣襬會記為 N/A。有外套時預設將 Knife pleats 分列為內襯，可明設 hem 改回外層。十個姿勢取樣出現外層交疊才嘗試同步修正，站姿外穿、共用網格或既有動畫形態鍵衝突會中止。重開後再檢測第 1 幀和第 143–192 幀，保留內襯交疊數及 `lining_review`。另看 `hem-preview/` 同鏡位正側面。只檢查指定衣物與障礙物的表面相交，仍須目視確認內襯、衣物彼此及其他部位。
+- `check_skin.py` 預設輸出供結構測試的靜態 `skin.glb`，也可傳入 `--glb PATH` 檢查同一模型的現有檔。排除舞台與範本的 `Ink | ` 描線，保留基礎網格和蒙皮，不烘焙細分或匯出動作。檢查節點、skin、關節和權重屬性，重匯後核對物件及骨名、權重和、使用的骨群、整體尺寸和貼圖尺寸。保留兩次匯入的差異。這項測試不保證貼圖像素、逐頂點權重或渲染外觀完全相同。
+- `window_frames.py` 用原始截圖前十幀找出時間軸數字區，逐幀核對 1–192 和固定選單。需深色佈景與清楚可見的時間軸。缺幀、無法辨識或幀號錯位時，自動以 OpenGL、強制重繪和較長間隔重試一次。第一次證據在原目錄，第二次在 `retry/`。重試通過才複製成片與抽幀圖至根目錄。兩次失敗會回傳非零，保留已完成的其他影片。編碼器錯誤請依錯誤訊息處理。
+- 查看 `automation.json` 的階段狀態與秒數，`PASS` 僅表示所選模式下的自動檢查通過。未執行項目、內襯警告和人工驗收另列。若在建立輸出目錄前中止，依終端機錯誤排除原因再用新目錄執行。
+
+## 分步排錯（已自動執行者免重跑）
 
 ```bash
 take=body/motion-01

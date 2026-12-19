@@ -1,4 +1,4 @@
-"""Blender background script. Build a fresh rig from a finished static A-pose and key a contact test."""
+"""Blender background script. Build or reuse an FK rig from a finished static A-pose and key a contact test."""
 import argparse
 import json
 import math
@@ -10,10 +10,13 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hand_model
+import motion_rig
+import hem_motion
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--out', required=True)
 parser.add_argument('--joints', help='Optional JSON of absolute Blender landmarks in metres, facing -Y')
+parser.add_argument('--map', type=Path, help='JSON mapping standard body bone names to actual names')
 args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
 out = Path(args.out).resolve()
 if not bpy.app.background or not bpy.data.filepath or out.exists():
@@ -22,10 +25,21 @@ sc = bpy.context.scene
 view = bpy.context.view_layer
 meshes = [o for o in sc.objects if o.type == 'MESH' and not o.get('stage')]
 hands = hand_model.pair(meshes)
-if not meshes or any(o.type == 'ARMATURE' or o.animation_data for o in sc.objects):
-    raise ValueError('Expected an unanimated character without an existing armature.')
-if any(o.vertex_groups or o.data.users > 1 or o.data.shape_keys for o in meshes):
-    raise ValueError('Use independent meshes without existing weights or shape keys. Preserve the source file.')
+existing = any(o.type=='ARMATURE' and not o.get('stage') for o in sc.objects)
+if not meshes:
+    raise ValueError('No character meshes')
+previous = None
+if existing:
+    if args.joints:
+        raise ValueError('Existing rigs use their rest joints. Omit --joints.')
+    mapping = json.loads(args.map.read_text(encoding='utf-8-sig')) if args.map else json.loads(motion_rig.unique_rig(sc).get('motion_roles','{}'))
+    rig, hand_frames, cfg, previous = motion_rig.reuse(sc, meshes, hands, mapping)
+    data = rig.data
+else:
+    if args.map or any(o.animation_data for o in sc.objects):
+        raise ValueError('Expected a static unbound model or a compatible FK rig.')
+    if any(o.vertex_groups or o.data.users > 1 or o.data.shape_keys for o in meshes):
+        raise ValueError('Use independent meshes without existing weights or shape keys. Preserve the source file.')
 
 
 def template():
@@ -40,7 +54,8 @@ def template():
                 neck=world(p['chest'][0]), crown=world([0, v['top'], 0]))
 
 
-cfg = json.loads(Path(args.joints).read_text(encoding='utf-8-sig')) if args.joints else template()
+if not existing:
+    cfg = json.loads(Path(args.joints).read_text(encoding='utf-8-sig')) if args.joints else template()
 j = {k: Vector(v) for k, v in cfg.items()}
 if not (j['crown'].z > j['neck'].z > j['shoulder'].z > j['hip'].z > j['knee'].z > j['ankle'].z > 0):
     raise ValueError('Check landmark heights and the origin at ground level.')
@@ -51,46 +66,44 @@ hip = Vector((0, j['hip'].y, j['hip'].z))
 waist = hip.lerp(j['neck'], .42)
 chest = hip.lerp(j['neck'], .81)
 jaw = j['neck'].lerp(j['crown'], .14)
-data = bpy.data.armatures.new('Biped')
-rig = bpy.data.objects.new('Motion rig', data)
-sc.collection.objects.link(rig)
-view.objects.active = rig
-rig.select_set(True)
-rig.show_in_front = True
-data.display_type = 'OCTAHEDRAL'
-bpy.ops.object.mode_set(mode='EDIT')
+if not existing:
+    data = bpy.data.armatures.new('Biped')
+    rig = bpy.data.objects.new('Motion rig', data)
+    sc.collection.objects.link(rig)
+    view.objects.active = rig
+    rig.select_set(True)
+    rig.show_in_front = True
+    data.display_type = 'OCTAHEDRAL'
+    bpy.ops.object.mode_set(mode='EDIT')
 
+    def bone(name, a, b, parent=None):
+        ob = data.edit_bones.new(name)
+        ob.head, ob.tail = a, b
+        if parent:
+            ob.parent = data.edit_bones[parent]
+        ob.use_deform = name != 'root'
 
-def bone(name, a, b, parent=None):
-    ob = data.edit_bones.new(name)
-    ob.head, ob.tail = a, b
-    if parent:
-        ob.parent = data.edit_bones[parent]
-    ob.use_deform = name != 'root'
-
-
-bone('root', (0, 0, 0), (0, -H * .09, 0))
-bone('pelvis', hip, waist, 'root')
-bone('spine', waist, chest, 'pelvis')
-bone('chest', chest, j['neck'], 'spine')
-bone('neck', j['neck'], jaw, 'chest')
-bone('head', jaw, j['crown'], 'neck')
-for tag, side in [('.L', 1), ('.R', -1)]:
-    q = {k: Vector((v.x * side, v.y, v.z)) for k, v in j.items()}
-    bone('clavicle' + tag, chest, q['shoulder'], 'chest')
-    bone('upper_arm' + tag, q['shoulder'], q['elbow'], 'clavicle' + tag)
-    bone('forearm' + tag, q['elbow'], q['wrist'], 'upper_arm' + tag)
-    bone('hand' + tag, q['wrist'], q['hand'], 'forearm' + tag)
-    bone('thigh' + tag, q['hip'], q['knee'], 'pelvis')
-    bone('shin' + tag, q['knee'], q['ankle'], 'thigh' + tag)
-    bone('foot' + tag, q['ankle'], q['toe'], 'shin' + tag)
-hand_frames, finger_bones = {}, set()
-for hand in hands:
-    tag, basis, names = hand_model.attach_bones(hand, data)
-    hand_frames[tag] = basis
-    finger_bones.update(names)
-bpy.ops.object.mode_set(mode='OBJECT')
-view.update()
+    bone('root', (0, 0, 0), (0, -H * .09, 0))
+    bone('pelvis', hip, waist, 'root')
+    bone('spine', waist, chest, 'pelvis')
+    bone('chest', chest, j['neck'], 'spine')
+    bone('neck', j['neck'], jaw, 'chest')
+    bone('head', jaw, j['crown'], 'neck')
+    for tag, side in [('.L', 1), ('.R', -1)]:
+        q = {k: Vector((v.x * side, v.y, v.z)) for k, v in j.items()}
+        bone('clavicle' + tag, chest, q['shoulder'], 'chest')
+        bone('upper_arm' + tag, q['shoulder'], q['elbow'], 'clavicle' + tag)
+        bone('forearm' + tag, q['elbow'], q['wrist'], 'upper_arm' + tag)
+        bone('hand' + tag, q['wrist'], q['hand'], 'forearm' + tag)
+        bone('thigh' + tag, q['hip'], q['knee'], 'pelvis')
+        bone('shin' + tag, q['knee'], q['ankle'], 'thigh' + tag)
+        bone('foot' + tag, q['ankle'], q['toe'], 'shin' + tag)
+    hand_frames = {}
+    for hand in hands:
+        tag, basis, _ = hand_model.attach_bones(hand, data)
+        hand_frames[tag] = basis
+    bpy.ops.object.mode_set(mode='OBJECT')
+    view.update()
 
 
 def bind(o):
@@ -179,7 +192,10 @@ def bind(o):
     return n
 
 
-vertices = sum(bind(o) for o in meshes)
+vertices = sum(len(o.data.vertices) if existing else bind(o) for o in meshes)
+bones = motion_rig.roles(rig)
+pose_bones = motion_rig.roles(rig, True)
+finger_bones = {n for n in bones if n.startswith(hand_model.DIGITS)}
 view.update()
 
 def ramp(t, a, b):
@@ -192,7 +208,7 @@ def pulse(t, a, b, c, d):
 
 
 def aim(name, dest, amount=1):
-    b = data.bones[name]
+    b = bones[name]
     q = (b.tail_local - b.head_local).rotation_difference(Vector(dest))
     return Quaternion().slerp(q, amount)
 
@@ -213,8 +229,8 @@ def palm_frame(up, normal):
 
 # Solve one relaxed raised pose. Swing it as a unit instead of aiming the wrist
 # and forearm separately through nearly antiparallel directions on every frame.
-fore = data.bones['forearm.R']
-palm = data.bones['hand.R']
+fore = bones['forearm.R']
+palm = bones['hand.R']
 palm_normal = (-hand_frames['.R'].col[2].normalized() if '.R' in hand_frames else
           Vector((0,-1,0)).cross(palm.tail_local-palm.head_local).normalized())
 rest = palm_frame(fore.tail_local-fore.head_local, palm_normal)
@@ -245,9 +261,9 @@ def pose(t):
         rot['hand'+tag] = rot['forearm'+tag] @ rotation(palm_normal, -3.5*swing*a)
         # Solve the two segments from the rest knee plane. Keep both sole transforms fixed.
         thigh, shin = 'thigh'+tag, 'shin'+tag
-        start = data.bones[thigh].head_local.copy()
-        knee = data.bones[shin].head_local
-        ankle = data.bones[shin].tail_local
+        start = bones[thigh].head_local.copy()
+        knee = bones[shin].head_local
+        ankle = bones[shin].tail_local
         axis = ankle - start - offset
         length = axis.length
         unit = axis.normalized()
@@ -272,21 +288,22 @@ def pose(t):
         else:
             rot[thigh] = rot[shin] = Quaternion()
         rot['foot'+tag] = Quaternion()
-    for pb in rig.pose.bones:
-        if pb.name in finger_bones:
+    for role, pb in pose_bones.items():
+        if role in finger_bones:
             continue
         basis = pb.bone.matrix_local.to_quaternion()
-        parent = rot[pb.parent.name] if pb.parent else Quaternion()
-        local = basis.inverted() @ parent.inverted() @ rot[pb.name] @ basis
+        parent = rot[canonical[pb.parent.name]] if pb.parent else Quaternion()
+        local = basis.inverted() @ parent.inverted() @ rot[role] @ basis
         if pb.rotation_quaternion.dot(local) < 0:
             local.negate()
         pb.rotation_quaternion = local
         pb.keyframe_insert('rotation_quaternion', group=pb.name)
-        if pb.name == 'pelvis':
+        if role == 'pelvis':
             pb.location = basis.inverted() @ offset
             pb.keyframe_insert('location', group=pb.name)
 
 
+canonical = {pb.name:k for k,pb in pose_bones.items()}
 sc.frame_start, sc.frame_end = 1, 192
 sc.render.fps, sc.render.fps_base = 24, 1
 for f, label in [(1, 'Idle'), (27, 'Nod'), (59, 'Wave R'), (145, 'Squat'), (190, 'Rest')]:
@@ -301,11 +318,19 @@ for f in range(1, 193):
     hand_model.animate(rig, hand_frames, t, pulse)
 rig.animation_data.action.name = '01 | Idle - Nod - Wave - Squat'
 sc.frame_set(1)
+hem = hem_motion.correct(sc, meshes, rig)
+sc.frame_set(1)
 bpy.ops.object.select_all(action='DESELECT')
 rig.select_set(True)
 view.objects.active = rig
 # Preserve all original static files.
 out.mkdir(parents=True)
+info = dict(reused=existing, rig=rig.name, previous_action=previous,
+            action=rig.animation_data.action.name, hem=hem,
+            wardrobe=all(sc.collection.children.get(n) for n in ('BASE','OUTFIT','BOTTOM','SHOES')))
+(out/'binding.json').write_text(json.dumps(info, indent=2), encoding='utf8')
+if hem['status'] not in ('N/A','CLEAR','CORRECTED'):
+    raise ValueError('Inspect garment crossings in binding.json. No recording was released.')
 (out/'landmarks.json').write_text(json.dumps(cfg, indent=2), encoding='utf8')
 print('BOUND', len(data.bones), 'bones', len(meshes), 'objects', vertices, 'vertices', flush=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(out/'rigged.blend'), compress=True)
